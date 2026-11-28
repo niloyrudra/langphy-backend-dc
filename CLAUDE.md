@@ -122,7 +122,7 @@ MongoDB-backed services (category/unit/quiz/etc.) drop the `kafka/` and `repos/`
 ## Patterns to follow
 
 - **Error handling**: throw a custom error subclass (`BadRequestError`, `ConflictError`, `NoFindError`, `RequestValidationError`, `DatabaseConnectionErrors`). The global `errorHandler` middleware handles all of them. Never `res.status(...).json(...)` from a controller — throw.
-- **Auth**: `requireAuth` middleware reads `Authorization: Bearer <jwt>`, verifies with `process.env.JWT_KEY`, and types `req` as `AuthRequest` with `req.user = { id, email, created_at }`. All PG services share `JWT_KEY`.
+- **Auth**: `requireAuth` middleware reads `Authorization: Bearer <jwt>`, verifies with `process.env.JWT_PUBLIC_KEY` (RS256), types `req` as `AuthRequest` with `req.user = { id, email, created_at }`. Only `auth` holds `JWT_PRIVATE_KEY` (signing); all other services hold only `JWT_PUBLIC_KEY` (verification).
 - **Kafka consumers must be idempotent**: check `EventIndexModel.exists(raw.event_id)` and `DeletedUsersRepo.exists(raw.user_id)` **before** parsing/dispatching. Mark processed in a `finally` so failed handlers don't re-deliver forever. Set `autoCommit: false`, commit manually after success.
 - **Notification handler map** is the canonical "dispatch by topic" example — see `services/notification/src/application/handle.registry.ts` (`topicHandlerMap: Record<string, NotificationEventHandler<any>>`).
 - **Migrations**: every PG service has `node dist/db/migrate.js && node dist/index.js` as its `command` in compose. New migrations = new `NNN_*.sql` file in `src/db/migrations/`.
@@ -177,6 +177,6 @@ The Caddy image (`infra/caddy/Dockerfile`) bakes the Caddyfile in — do not mou
 - Many services still have `"@types/express": "^5.0.6"` in `devDependencies` while using Express v4 — when type errors appear, downgrade to `^4.17.21`.
 - Some services list `zod` in `devDependencies` despite runtime use (profile, settings) — promote to `dependencies` if a service won't start.
 - `node-cron` v4 removed the default export — notification uses the named `schedule` import.
-- `JWT_KEY` is shared across services; rotate per env, never commit a real secret. `.env` is gitignored.
+- `JWT_PRIVATE_KEY`/`JWT_PUBLIC_KEY` — RS256 key pair. Auth holds the private key (signing), all services hold the public key (verification). Rotate per env, never commit a real secret. `.env` is gitignored.
 - Compose YAML contains a large commented-out legacy section — only the **top** of the file (lines 1–320) is the live config.
 - Caddyfile likewise has stacked legacy versions — only the top block (lines 1–121) is active.

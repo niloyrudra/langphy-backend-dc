@@ -23,8 +23,8 @@ if (fs.existsSync(TEST_ENV)) {
 
 process.env.NODE_ENV = "test";
 
-// validateEnv() refuses to start without a 64-hex JWT_KEY.
-process.env.JWT_KEY ||= "a".repeat(64);
+// validateEnv() refuses to start without JWT_PUBLIC_KEY.
+process.env.JWT_PUBLIC_KEY ||= "a".repeat(64);
 process.env.KAFKA_BROKER ||= "localhost:9092";
 process.env.REDIS_URL ||= "redis://localhost:6379";
 

@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
-import jwt from "jsonwebtoken";
+import { verifyJwt } from "@langphy/shared";
 import { NotAuthorizedError } from "../errors/not-authorized-errors.js";
 
 /**
@@ -21,7 +21,7 @@ export interface AuthRequest extends Request {
  * `res.status(...)` directly. The global errorHandler converts the
  * thrown NotAuthorizedError into a 401 response.
  *
- * Reads `process.env.JWT_KEY` which is guaranteed present and 64-hex by
+ * Reads `process.env.JWT_PUBLIC_KEY` which is guaranteed present by
  * validateEnv() at boot, so no defensive `!`-bang is needed here.
  */
 export const requireAuth = (
@@ -41,10 +41,7 @@ export const requireAuth = (
     }
 
     try {
-        const payload = jwt.verify(
-            token,
-            process.env.JWT_KEY!,
-        ) as unknown as JwtPayload;
+        const payload = verifyJwt<JwtPayload>(token);
 
         req.user = payload;
         next();

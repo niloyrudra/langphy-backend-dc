@@ -118,7 +118,7 @@
 
     handle /api/speech/* {
         request_body {
-            max_size 12MB
+            max_size 50MB
         }
         reverse_proxy {$SPEECH_API_HOST}:{$SPEECH_API_PORT} {
             transport http {

@@ -98,12 +98,31 @@ export function createContentModel<TSchema extends Schema = Schema>(opts: {
     defaultCollection: string;
     fields: SchemaDefinition;
     timestamps?: boolean;
+    /**
+     * Compound indexes to create on the schema. Each entry is an array of
+     * field names; an ascending compound index is created for each.
+     * e.g. `indexes: [["categoryId", "unitId"]]` → `{ categoryId: 1, unitId: 1 }`
+     */
+    indexes?: string[][];
 }): Model<InferSchemaType<TSchema>> {
     const collection = process.env[opts.collectionEnv] || opts.defaultCollection;
     const schema = new Schema(opts.fields, {
         collection,
         timestamps: opts.timestamps ?? false,
     }) as TSchema;
+
+    // Create compound indexes so filtered queries (e.g. find by categoryId +
+    // unitId) use an index scan instead of a collection scan.
+    if (opts.indexes) {
+        for (const indexFields of opts.indexes) {
+            const spec: Record<string, 1 | -1> = {};
+            for (const field of indexFields) {
+                spec[field] = 1;
+            }
+            schema.index(spec);
+        }
+    }
+
     return model<InferSchemaType<TSchema>>(opts.modelName, schema);
 }
 

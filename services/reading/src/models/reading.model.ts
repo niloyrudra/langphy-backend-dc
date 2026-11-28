@@ -10,6 +10,7 @@ export const Reading = createContentModel({
     collectionEnv: "READING_COLLECTION",
     defaultCollection: "readings",
     timestamps: false,
+    indexes: [["categoryId", "unitId"]],
     fields: {
         // _id: default Mongoose ObjectId (live data stores ObjectId; keep default)
         categoryId: {

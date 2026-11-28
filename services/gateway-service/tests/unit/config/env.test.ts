@@ -3,7 +3,7 @@ import { validateEnv, EnvValidationError } from "../../../src/config/env.js";
 
 describe("validateEnv", () => {
     const baseEnv = {
-        JWT_KEY: "a".repeat(64),
+        JWT_PUBLIC_KEY: "a".repeat(64),
         KAFKA_BROKER: "localhost:9092",
         POSTGRES_DATABASE_URL: "postgresql://test:test@localhost:5432/test",
         PORT: "3009",
@@ -17,23 +17,22 @@ describe("validateEnv", () => {
 
     it("returns validated config when all required vars are present", () => {
         const cfg = validateEnv();
-        expect(cfg.jwtKey).toBe("a".repeat(64));
+        expect(cfg.jwtPublicKey).toBe("a".repeat(64));
         expect(cfg.kafkaBroker).toBe("localhost:9092");
         expect(cfg.port).toBe(3009);
         expect(cfg.serviceName).toBe("gateway-service");
         expect(cfg.postgresConfigured).toBe(true);
     });
 
-    it("throws EnvValidationError when JWT_KEY is missing", () => {
-        delete process.env.JWT_KEY;
+    it("throws EnvValidationError when JWT_PUBLIC_KEY is missing", () => {
+        delete process.env.JWT_PUBLIC_KEY;
         expect(() => validateEnv()).toThrow(EnvValidationError);
-        expect(() => validateEnv()).toThrow("JWT_KEY is not set");
+        expect(() => validateEnv()).toThrow("JWT_PUBLIC_KEY is not set");
     });
 
-    it("throws EnvValidationError when JWT_KEY is not 64 hex chars", () => {
-        process.env.JWT_KEY = "short";
-        expect(() => validateEnv()).toThrow(EnvValidationError);
-        expect(() => validateEnv()).toThrow("JWT_KEY must be exactly 64 hex characters");
+    it("accepts JWT_PUBLIC_KEY of any length (no length validation)", () => {
+        process.env.JWT_PUBLIC_KEY = "short";
+        expect(() => validateEnv()).not.toThrow();
     });
 
     it("throws EnvValidationError when KAFKA_BROKER is missing", () => {

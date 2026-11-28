@@ -36,13 +36,13 @@ class TestSettings:
         assert "https://app.example.com" in settings.CORS_ALLOWED_ORIGINS
         assert "https://web.example.com" in settings.CORS_ALLOWED_ORIGINS
     
-    def test_validate_missing_jwt_key(self, monkeypatch):
-        """Test validation fails without JWT_KEY."""
-        monkeypatch.delenv("JWT_KEY", raising=False)
+    def test_validate_missing_jwt_public_key(self, monkeypatch):
+        """Test validation fails without JWT_PUBLIC_KEY."""
+        monkeypatch.delenv("JWT_PUBLIC_KEY", raising=False)
         monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
         
         settings = Settings()
-        with pytest.raises(ValueError, match="JWT_KEY must be set"):
+        with pytest.raises(ValueError, match="JWT_PUBLIC_KEY must be set"):
             settings.validate()
     
     def test_get_settings_cached(self):

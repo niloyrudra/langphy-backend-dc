@@ -10,6 +10,7 @@ export const Practice = createContentModel({
     collectionEnv: "PRACTICE_COLLECTION",
     defaultCollection: "practices",
     timestamps: false,
+    indexes: [["categoryId", "unitId"]],
     fields: {
         // _id: default Mongoose ObjectId (live data stores ObjectId; keep default)
         categoryId: {

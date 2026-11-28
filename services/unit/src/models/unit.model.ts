@@ -10,6 +10,7 @@ export const Unit = createContentModel({
     collectionEnv: "UNIT_COLLECTION",
     defaultCollection: "units",
     timestamps: false,
+    indexes: [["categoryId"]],
     fields: {
         // _id: default Mongoose ObjectId (live data stores ObjectId; keep default)
         categoryId: {

@@ -19,7 +19,8 @@
     "@types/express": "^4.17.21",
     "@types/cors": "^2.8.19",
     "tsup": "^8.5.1",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "@types/jsonwebtoken": "^9.0.10"
   },
   "peerDependencies": {
     "kafkajs": "^2.2.4"
@@ -28,6 +29,7 @@
     "cors": "^2.8.5",
     "express": "^5.2.1",
     "mongoose": "^9.10.2",
+    "jsonwebtoken": "^9.0.3",
     "zod": "^4.6.5"
   }
 }

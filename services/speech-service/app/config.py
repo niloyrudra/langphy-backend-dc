@@ -104,8 +104,10 @@ class Settings:
         self.TRANSCRIPTION_CACHE_TTL_SECONDS = _get_env_int("TRANSCRIPTION_CACHE_TTL_SECONDS", 86400)
         
         # Authentication
-        self.JWT_KEY = _get_env("JWT_KEY", "")
-        self.JWT_ALGORITHM = _get_env("JWT_ALGORITHM", "HS256")
+        # RS256 asymmetric keys: auth service signs with JWT_PRIVATE_KEY,
+        # all verifier services verify with JWT_PUBLIC_KEY.
+        self.JWT_PUBLIC_KEY = _get_env("JWT_PUBLIC_KEY", "")
+        self.JWT_ALGORITHM = _get_env("JWT_ALGORITHM", "RS256")
         self.JWT_AUDIENCE = _get_env("JWT_AUDIENCE", "langphy-client")
         self.JWT_ISSUER = _get_env("JWT_ISSUER", "langphy-auth")
 
@@ -131,10 +133,10 @@ class Settings:
     
     def validate(self) -> None:
         """Validate critical settings."""
-        if not self.JWT_KEY:
-            raise ValueError("JWT_KEY must be set in environment")
-        if self.JWT_KEY == "test-secret-key-for-testing-only" and not os.getenv("PYTEST_CURRENT_TEST"):
-            raise ValueError("JWT_KEY appears to be a test value in production")
+        if not self.JWT_PUBLIC_KEY:
+            raise ValueError("JWT_PUBLIC_KEY must be set in environment")
+        if self.JWT_PUBLIC_KEY == "test-public-key" and not os.getenv("PYTEST_CURRENT_TEST"):
+            raise ValueError("JWT_PUBLIC_KEY appears to be a test value in production")
 
 
 @lru_cache

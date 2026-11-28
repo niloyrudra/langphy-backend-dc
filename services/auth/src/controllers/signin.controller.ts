@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import jwt from "jsonwebtoken";
+import { signJwt } from "@langphy/shared";
 import { UserModel } from "../models/user.model.js";
 import { Password } from "../services/password.js";
 import { BadRequestError } from "../errors/bad-request-errors.js";
@@ -33,13 +33,12 @@ export const signinController = async (req: Request, res: Response) => {
         throw new BadRequestError("Invalid credentials");
     }
 
-    const userJwt = jwt.sign(
+    const userJwt = signJwt(
         {
             id: user.id,
             email: user.email,
             created_at: user.created_at,
         },
-        process.env.JWT_KEY!,
         { expiresIn: JWT_EXPIRES_IN }
     );
 

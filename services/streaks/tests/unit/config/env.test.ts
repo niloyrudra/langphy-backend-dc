@@ -2,7 +2,7 @@
  * Tests for the streaks service env validation.
  *
  * Mirrors services/auth/tests/unit/config/env.test.ts. Validates that
- * JWT_KEY is 64-hex, KAFKA_BROKER is required, and Postgres can be
+ * JWT_PUBLIC_KEY is set, KAFKA_BROKER is required, and Postgres can be
  * configured via either POSTGRES_DATABASE_URL or PG_* env vars.
  */
 
@@ -72,7 +72,7 @@ describe("validateEnv", () => {
 
     beforeEach(() => {
         process.env = { ...ORIGINAL_ENV };
-        process.env.JWT_KEY = "a".repeat(64);
+        process.env.JWT_PUBLIC_KEY = "a".repeat(64);
         process.env.KAFKA_BROKER = "localhost:9092";
         process.env.POSTGRES_DATABASE_URL =
             "postgresql://u:p@h.example.com/db";
@@ -87,7 +87,7 @@ describe("validateEnv", () => {
         expect(cfg.serviceName).toBe("streaks-service");
         expect(cfg.port).toBe(3001);
         expect(cfg.postgresConfigured).toBe(true);
-        expect(cfg.jwtKey).toHaveLength(64);
+        expect(cfg.jwtPublicKey).toHaveLength(64);
     });
 
     it("defaults serviceName and port when env unset", () => {
@@ -98,14 +98,14 @@ describe("validateEnv", () => {
         expect(cfg.port).toBe(3001);
     });
 
-    it("throws EnvValidationError when JWT_KEY is missing", () => {
-        delete process.env.JWT_KEY;
+    it("throws EnvValidationError when JWT_PUBLIC_KEY is missing", () => {
+        delete process.env.JWT_PUBLIC_KEY;
         expect(() => validateEnv()).toThrow(EnvValidationError);
     });
 
-    it("throws when JWT_KEY is the wrong length", () => {
-        process.env.JWT_KEY = "abc";
-        expect(() => validateEnv()).toThrow(/JWT_KEY/);
+    it("accepts JWT_PUBLIC_KEY of any length (no length validation)", () => {
+        process.env.JWT_PUBLIC_KEY = "short";
+        expect(() => validateEnv()).not.toThrow();
     });
 
     it("throws when neither Postgres URL nor PG_* is set", () => {

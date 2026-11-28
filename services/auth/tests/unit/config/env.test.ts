@@ -81,7 +81,7 @@ describe("validateEnv", () => {
 
     beforeEach(() => {
         process.env = { ...ORIGINAL_ENV };
-        process.env.JWT_KEY = "a".repeat(64);
+        process.env.JWT_PUBLIC_KEY = "a".repeat(64);
         process.env.KAFKA_BROKER = "localhost:9092";
         process.env.POSTGRES_DATABASE_URL = "postgresql://u:p@h/db";
     });
@@ -96,14 +96,14 @@ describe("validateEnv", () => {
         expect(cfg.port).toBe(3000);
     });
 
-    it("throws EnvValidationError when JWT_KEY is missing", () => {
-        delete process.env.JWT_KEY;
+    it("throws EnvValidationError when JWT_PUBLIC_KEY is missing", () => {
+        delete process.env.JWT_PUBLIC_KEY;
         expect(() => validateEnv()).toThrow(EnvValidationError);
     });
 
-    it("throws when JWT_KEY is the wrong length", () => {
-        process.env.JWT_KEY = "abc";
-        expect(() => validateEnv()).toThrow(/JWT_KEY/);
+    it("throws when JWT_PUBLIC_KEY is missing", () => {
+        process.env.JWT_PUBLIC_KEY = "";
+        expect(() => validateEnv()).toThrow(/JWT_PUBLIC_KEY/);
     });
 
     it("throws when neither Postgres URL nor PG_* is set", () => {

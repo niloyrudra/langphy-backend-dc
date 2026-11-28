@@ -161,7 +161,7 @@ Python services use their own venv / Dockerfile; there is no monorepo Python too
 ## 7. Patterns to follow
 
 - **Error handling**: throw a custom error subclass (`BadRequestError`, `ConflictError`, `NoFindError`, `RequestValidationError`, `DatabaseConnectionErrors`). The global `errorHandler` middleware handles them. **Never** `res.status(...).json(...)` from a controller — throw.
-- **Auth**: `requireAuth` reads `Authorization: Bearer <jwt>`, verifies with `process.env.JWT_KEY`, types `req` as `AuthRequest` with `req.user = { id, email, created_at }`. **`JWT_KEY` is shared across all PG services** — rotate per env, never commit a real secret.
+- **Auth**: `requireAuth` reads `Authorization: Bearer <jwt>`, verifies with `process.env.JWT_PUBLIC_KEY` (RS256), types `req` as `AuthRequest` with `req.user = { id, email, created_at }`. **Only `auth` holds `JWT_PRIVATE_KEY`** (signing key); all other services hold only `JWT_PUBLIC_KEY` (verification key). Rotate per env, never commit a real secret.
 - **Kafka consumers must be idempotent**: check `EventIndexModel.exists(raw.event_id)` AND `DeletedUsersRepo.exists(raw.user_id)` **before** parsing/dispatching. Mark processed in a `finally` so failed handlers don't re-deliver forever. Set `autoCommit: false`, commit manually after success.
 - **Notification handler map** is the canonical "dispatch by topic" example — `services/notification/src/application/handle.registry.ts` (`topicHandlerMap: Record<string, NotificationEventHandler<any>>`).
 - **Migrations**: every PG service runs `node dist/db/migrate.js && node dist/index.js` as its compose `command`. New migrations = new `NNN_*.sql` file in `src/db/migrations/`. **Existing migrations are append-only — never edit a file that's already been applied.**
@@ -220,7 +220,7 @@ The Caddy image bakes the Caddyfile in — **do not** mount it as a volume on Ra
 - **Type-pinning mismatch**: several services list `@types/express ^5.0.6` while using Express v4 — when type errors appear, downgrade to `^4.17.21`. Don't "fix" by upgrading Express.
 - **`zod` sometimes in `devDependencies`** despite runtime use (profile, settings) — promote to `dependencies` if the service won't start.
 - **`node-cron` v4** removed the default export — notification uses the named `schedule` import.
-- **`JWT_KEY` is shared across services** — rotate per env, never commit a real secret. `.env` is gitignored.
+- **`JWT_PRIVATE_KEY`/`JWT_PUBLIC_KEY`** — RS256 key pair. Auth holds the private key (signing), all services hold the public key (verification). Rotate per env, never commit a real secret. `.env` is gitignored.
 - **Compose YAML & Caddyfile have stacked legacy sections** — only the **top** of each file is the live config. Don't edit the commented-out historical versions.
 - **Postgres on Railway**: `PGDATA` is set to `/var/lib/postgresql/data/pgdata` (subdirectory) so Railway's empty volume doesn't conflict with `lost+found`. Don't change it.
 - **Kafka is in-compose KRaft** — `docker-compose.yml` ships a single-node `apache/kafka:3.7.2` broker (no ZooKeeper); services default to `KAFKA_BROKER=kafka:9092`, on Railway `kafka.railway.internal:9092`. Managed brokers (Confluent/Upstash) are supported via `KAFKA_SASL_USERNAME`/`KAFKA_SASL_PASSWORD` — set only *real* creds (placeholder values are ignored). See `RAILWAY_DEPLOY.md` Step 1.

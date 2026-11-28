@@ -42,20 +42,30 @@ export interface ApplyActivityArgs {
 export class StreakRepo {
     static async applyActivity(
         args: ApplyActivityArgs,
+        client?: PoolClient,
     ): Promise<ApplyActivityResult> {
-        const client = await pgPool.connect();
+        const ownsClient = !client;
+        const exec = client ?? (await pgPool.connect());
         try {
-            await client.query("BEGIN");
+            if (ownsClient) {
+                await exec.query("BEGIN");
+            }
 
-            const result = await applyActivityTx(client, args);
+            const result = await applyActivityTx(exec, args);
 
-            await client.query("COMMIT");
+            if (ownsClient) {
+                await exec.query("COMMIT");
+            }
             return result;
         } catch (err) {
-            await client.query("ROLLBACK").catch(() => {});
+            if (ownsClient) {
+                await exec.query("ROLLBACK").catch(() => {});
+            }
             throw err;
         } finally {
-            client.release();
+            if (ownsClient) {
+                exec.release();
+            }
         }
     }
 
@@ -73,31 +83,44 @@ export class StreakRepo {
             user_id: string;
             payload: unknown;
         },
+        client?: PoolClient,
     ): Promise<void> {
-        const client = await pgPool.connect();
+        const ownsClient = !client;
+        const exec = client ?? (await pgPool.connect());
         try {
-            await client.query("BEGIN");
+            if (ownsClient) {
+                await exec.query("BEGIN");
+            }
 
-            await DeletedUsersModel.insertDeletedUser(userId);
-            await client.query(
+            await DeletedUsersModel.insertDeletedUser(userId, exec);
+            await exec.query(
                 `DELETE FROM lp_streaks WHERE user_id = $1`,
                 [userId],
             );
-            await EventIndexModel.markProcessed({
-                event_id: envelope.event_id,
-                event_type: envelope.event_type,
-                event_version: envelope.event_version,
-                user_id: envelope.user_id,
-                occurred_at: envelope.occurred_at,
-                payload: envelope.payload,
-            });
+            await EventIndexModel.markProcessed(
+                {
+                    event_id: envelope.event_id,
+                    event_type: envelope.event_type,
+                    event_version: envelope.event_version,
+                    user_id: envelope.user_id,
+                    occurred_at: envelope.occurred_at,
+                    payload: envelope.payload,
+                },
+                exec,
+            );
 
-            await client.query("COMMIT");
+            if (ownsClient) {
+                await exec.query("COMMIT");
+            }
         } catch (err) {
-            await client.query("ROLLBACK").catch(() => {});
+            if (ownsClient) {
+                await exec.query("ROLLBACK").catch(() => {});
+            }
             throw err;
         } finally {
-            client.release();
+            if (ownsClient) {
+                exec.release();
+            }
         }
     }
 }

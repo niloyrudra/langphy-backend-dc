@@ -2,23 +2,21 @@
  * Centralised startup env validation. Called once at boot from index.ts.
  *
  * We refuse to start if anything critical is missing or weak, instead of
- * silently running with `undefined` JWT_KEY and producing tokens nobody
+ * silently running with `undefined` JWT_PUBLIC_KEY and producing tokens nobody
  * can verify later.
  *
  * Mirrors services/auth/src/config/env.ts. Drop-in compatible: same
- * required vars, same hex-64 JWT_KEY rule.
+ * required vars, same JWT_PUBLIC_KEY rule.
  */
 
 export interface ValidatedEnv {
-    jwtKey: string;
+    jwtPublicKey: string;
     kafkaBroker: string;
     serviceName: string;
     port: number;
     postgresConfigured: boolean;
     corsOrigin: string | undefined;
 }
-
-const HEX_64 = /^[0-9a-f]{64}$/i;
 
 export class EnvValidationError extends Error {
     constructor(public readonly issues: string[]) {
@@ -30,13 +28,9 @@ export class EnvValidationError extends Error {
 export function validateEnv(env: NodeJS.ProcessEnv = process.env): ValidatedEnv {
     const issues: string[] = [];
 
-    const jwtKey = env.JWT_KEY?.trim();
-    if (!jwtKey) {
-        issues.push("JWT_KEY is not set");
-    } else if (!HEX_64.test(jwtKey)) {
-        issues.push(
-            "JWT_KEY must be exactly 64 hex characters (32 bytes). Generate with: node -e \"console.log(require('crypto').randomBytes(64).toString('hex'))\"",
-        );
+    const jwtPublicKey = env.JWT_PUBLIC_KEY?.trim();
+    if (!jwtPublicKey) {
+        issues.push("JWT_PUBLIC_KEY is not set");
     }
 
     const kafkaBroker = env.KAFKA_BROKER?.trim();
@@ -58,7 +52,7 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): ValidatedEnv 
     }
 
     return {
-        jwtKey: jwtKey!,
+        jwtPublicKey: jwtPublicKey!,
         kafkaBroker: kafkaBroker!,
         serviceName: env.SERVICE_NAME || "streaks-service",
         port: parseInt(env.PORT || "3001", 10),

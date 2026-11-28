@@ -25,7 +25,7 @@ import type { Express } from "express";
 import type { Server } from "http";
 import { createServer } from "node:http";
 import crypto from "crypto";
-import jwt from "jsonwebtoken";
+import { signJwt, verifyJwt } from "@langphy/shared";
 
 // Mock provider validators BEFORE any src/ module is imported — the
 // controllers would otherwise call the real Google/Facebook APIs.
@@ -138,9 +138,8 @@ const db = {
     };
 
     const tokenFor = (user: { id: string; email: string; created_at: Date }) =>
-        jwt.sign(
+        signJwt(
             { id: user.id, email: user.email, created_at: user.created_at },
-            process.env.JWT_KEY!,
             { expiresIn: "1h" }
         );
 
@@ -353,7 +352,7 @@ const db = {
                 ip: uniqueIp(),
             });
             expect(r.status).toBe(200);
-            const claims = jwt.verify(r.body.token, process.env.JWT_KEY!) as any;
+            const claims = verifyJwt(r.body.token) as any;
             expect(claims.id).toBe(user.id);
             expect(r.body.user).toEqual({
                 id: user.id,

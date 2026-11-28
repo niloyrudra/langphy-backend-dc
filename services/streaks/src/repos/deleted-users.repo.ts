@@ -1,4 +1,5 @@
 import { DeletedUsersModel } from "../models/deleted-users.model.js";
+import type { PoolClient } from "pg";
 
 /**
  * Public repo over DeletedUsersModel. Kept as a separate layer so
@@ -6,11 +7,17 @@ import { DeletedUsersModel } from "../models/deleted-users.model.js";
  * raw model.
  */
 export class DeletedUsersRepo {
-    static async insert(user_id: string): Promise<void> {
-        await DeletedUsersModel.insertDeletedUser(user_id);
+    static async insert(
+        user_id: string,
+        client?: PoolClient,
+    ): Promise<void> {
+        await DeletedUsersModel.insertDeletedUser(user_id, client);
     }
 
-    static async exists(user_id: string): Promise<boolean> {
-        return await DeletedUsersModel.exists(user_id);
+    static async exists(
+        user_id: string,
+        client?: PoolClient,
+    ): Promise<boolean> {
+        return await DeletedUsersModel.exists(user_id, client);
     }
 }

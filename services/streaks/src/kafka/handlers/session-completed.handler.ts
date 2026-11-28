@@ -8,6 +8,8 @@ import { isEligibleSession } from "../../domain/streak-math.js";
 import { randomUUID } from "node:crypto";
 import type { SessionCompletedEvent } from "@langphy/shared";
 import { producer } from "../producer.js";
+import { pgPool } from "../../db/index.js";
+import type { PoolClient } from "pg";
 
 const DEFAULT_TZ = "Europe/Berlin";
 
@@ -31,74 +33,109 @@ export class SessionCompletedHandler
         event: SessionCompletedEvent,
         _ctx: HandlerContext,
     ): Promise<void> {
-        // 1. dedup — re-delivery must not double-apply
-        if (await EventIndexModel.exists(event.event_id)) {
-            return;
-        }
+        const client: PoolClient = await pgPool.connect();
+        try {
+            await client.query("BEGIN");
 
-        // 2. skip tombstones — user was deleted, the handler will run
-        //    via user.deleted.v1 instead
-        if (await DeletedUsersRepo.exists(event.user_id)) {
-            return;
-        }
+            // 1. dedup — re-delivery must not double-apply (inside tx)
+            if (await EventIndexModel.exists(event.event_id, client)) {
+                await client.query("COMMIT");
+                return;
+            }
 
-        // 3. eligibility — quality gate. Ineligible sessions still mark
-        //    the event processed so they aren't re-evaluated.
-        if (!isEligibleSession(event.payload)) {
-            await EventIndexModel.markProcessed({
-                event_id: event.event_id,
-                event_type: event.event_type,
-                event_version: event.event_version,
-                user_id: event.user_id,
-                occurred_at: event.occurred_at,
-                payload: event.payload,
-            });
-            return;
-        }
-
-        // 4. apply streak math (transactional)
-        const result = await StreakRepo.applyActivity({
-            userId: event.user_id,
-            occurredAt: new Date(event.occurred_at),
-        });
-
-        // 5. emit streak.updated only on real change
-        if (result.updated) {
-            await producer.send({
-                topic: TOPICS.STREAK_UPDATED,
-                messages: [
+            // 2. skip tombstones — user was deleted (inside tx)
+            if (await DeletedUsersRepo.exists(event.user_id, client)) {
+                await EventIndexModel.markProcessed(
                     {
-                        key: event.user_id,
-                        value: JSON.stringify({
-                            event_id: randomUUID(),
-                            event_type: TOPICS.STREAK_UPDATED,
-                            event_version: 1,
-                            occurred_at: new Date().toISOString(),
-                            user_id: event.user_id,
-                            payload: {
-                                current_streak: result.currentStreak,
-                                longest_streak: result.longestStreak,
-                                last_activity_date:
-                                    result.lastActivityDate ?? null,
-                                celebration: result.celebration,
-                                is_active: result.is_active,
-                            },
-                        }),
+                        event_id: event.event_id,
+                        event_type: event.event_type,
+                        event_version: event.event_version,
+                        user_id: event.user_id,
+                        occurred_at: event.occurred_at,
+                        payload: event.payload,
                     },
-                ],
-            });
-        }
+                    client,
+                );
+                await client.query("COMMIT");
+                return;
+            }
 
-        // 6. mark processed (last — if we threw earlier, the offset is
-        //    not committed and the whole message will be redelivered)
-        await EventIndexModel.markProcessed({
-            event_id: event.event_id,
-            event_type: event.event_type,
-            event_version: event.event_version,
-            user_id: event.user_id,
-            occurred_at: event.occurred_at,
-            payload: event.payload,
-        });
+            // 3. eligibility — quality gate. Ineligible sessions still mark
+            //    the event processed so they aren't re-evaluated.
+            if (!isEligibleSession(event.payload)) {
+                await EventIndexModel.markProcessed(
+                    {
+                        event_id: event.event_id,
+                        event_type: event.event_type,
+                        event_version: event.event_version,
+                        user_id: event.user_id,
+                        occurred_at: event.occurred_at,
+                        payload: event.payload,
+                    },
+                    client,
+                );
+                await client.query("COMMIT");
+                return;
+            }
+
+            // 4. apply streak math inside the SAME transaction
+            const result = await StreakRepo.applyActivity(
+                {
+                    userId: event.user_id,
+                    occurredAt: new Date(event.occurred_at),
+                },
+                client,
+            );
+
+            // 5. mark processed inside the SAME transaction (atomic with #4)
+            await EventIndexModel.markProcessed(
+                {
+                    event_id: event.event_id,
+                    event_type: event.event_type,
+                    event_version: event.event_version,
+                    user_id: event.user_id,
+                    occurred_at: event.occurred_at,
+                    payload: event.payload,
+                },
+                client,
+            );
+
+            await client.query("COMMIT");
+
+            // 6. emit streak.updated only on real change — AFTER COMMIT.
+            //    Best-effort: a Kafka hiccup must never roll back durable
+            //    streak state.
+            if (result.updated) {
+                await producer.send({
+                    topic: TOPICS.STREAK_UPDATED,
+                    messages: [
+                        {
+                            key: event.user_id,
+                            value: JSON.stringify({
+                                event_id: randomUUID(),
+                                event_type: TOPICS.STREAK_UPDATED,
+                                event_version: 1,
+                                occurred_at: new Date().toISOString(),
+                                user_id: event.user_id,
+                                payload: {
+                                    current_streak: result.currentStreak,
+                                    longest_streak: result.longestStreak,
+                                    last_activity_date:
+                                        result.lastActivityDate ?? null,
+                                    celebration: result.celebration,
+                                    is_active: result.is_active,
+                                },
+                            }),
+                        },
+                    ],
+                });
+            }
+        } catch (err) {
+            await client.query("ROLLBACK").catch(() => {});
+            throw err;
+        } finally {
+            client.release();
+        }
     }
 }
 

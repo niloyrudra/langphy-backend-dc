@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import crypto from "crypto";
-import jwt from "jsonwebtoken";
+import { signJwt } from "@langphy/shared";
 import { UserModel } from "../models/user.model.js";
 import { OutboxRepo } from "../repos/outbox.repo.js";
 import { pgPool } from "../db/index.js";
@@ -68,13 +68,12 @@ export const socialAuthController = async (req: Request, res: Response) => {
 
     const byProvider = await UserModel.findByProvider(provider, providerUserId);
     if (byProvider) {
-        const token = jwt.sign(
+        const token = signJwt(
             {
                 id: byProvider.id,
                 email: byProvider.email,
                 created_at: byProvider.created_at,
             },
-            process.env.JWT_KEY!,
             { expiresIn: "1h" }
         );
         res.status(200).json({
@@ -111,13 +110,12 @@ export const socialAuthController = async (req: Request, res: Response) => {
             await client.query("ROLLBACK");
             const existing = await UserModel.findByProvider(provider, providerUserId);
             if (existing) {
-                const token = jwt.sign(
+                const token = signJwt(
                     {
                         id: existing.id,
                         email: existing.email,
                         created_at: existing.created_at,
                     },
-                    process.env.JWT_KEY!,
                     { expiresIn: "1h" }
                 );
                 res.status(200).json({ token, message: `Signed in with ${provider}`, user: { id: existing.id, email: existing.email, created_at: existing.created_at } });
@@ -152,13 +150,12 @@ export const socialAuthController = async (req: Request, res: Response) => {
 
         await client.query("COMMIT");
 
-        const token = jwt.sign(
+        const token = signJwt(
             {
                 id: newUser.id,
                 email: newUser.email,
                 created_at: newUser.created_at,
             },
-            process.env.JWT_KEY!,
             { expiresIn: "1h" }
         );
 

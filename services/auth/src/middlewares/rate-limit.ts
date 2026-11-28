@@ -1,16 +1,25 @@
 import rateLimit, { type ValueDeterminingMiddleware } from "express-rate-limit";
+import { RedisStore, type RedisReply } from "rate-limit-redis";
 import type { Request, Response, RequestHandler } from "express";
+import { redis } from "../config/redis.js";
 
 /**
- * Per-endpoint rate limiters. Using memory store for local development.
- * Redis store has compatibility issues with rate-limit-redis + ioredis.
+ * Per-endpoint rate limiters backed by Redis.
+ *
+ * `rate-limit-redis` (^4.2.0) + `ioredis` (^5.4.1) are already installed
+ * dependencies. Redis-backed limits survive process restarts and are shared
+ * across every auth replica, so an attacker cannot bypass signin / verify-otp
+ * limits by bouncing between instances or IPs.
  *
  * Keys are prefixed with `rl:<name>:` so they don't collide with
  * other Redis users (queues, sessions, etc).
  *
  * `keyGenerator` falls back to `req.ip` — which respects Express's
- * `trust proxy` setting. The default key is the request IP, which is
- * the right granularity for unauthenticated endpoints (signin, signup).
+ * `trust proxy` setting (Caddy is the single hop in front of us).
+ *
+ * Redis is a hard dependency of the auth service (see docker-compose
+ * `depends_on`), so a Redis outage fails closed: rate-limit-redis throws
+ * and the request errors rather than allowing unlimited attempts.
  */
 
 const makeLimiter = (
@@ -24,7 +33,11 @@ const makeLimiter = (
         max,
         standardHeaders: true,
         legacyHeaders: false,
-        // Use default memory store (no Redis)
+        store: new RedisStore({
+            sendCommand: (...args: string[]) =>
+                redis.call(...(args as [string, ...string[]])) as unknown as Promise<RedisReply>,
+            prefix: `rl:${keyPrefix}:`,
+        }),
         keyGenerator: ((req: Request, _res: Response) => req.ip ?? "unknown") as unknown as ValueDeterminingMiddleware<string>,
         handler: (_req, res) => {
             res.status(429).json({

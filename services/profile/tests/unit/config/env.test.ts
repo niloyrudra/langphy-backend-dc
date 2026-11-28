@@ -16,7 +16,7 @@ describe("validateEnv (profile service)", () => {
         // Reset to a known-good baseline before every test so failures are
         // isolated and the suite is deterministic regardless of run order.
         process.env = { ...ORIGINAL_ENV };
-        process.env.JWT_KEY = "a".repeat(64);
+        process.env.JWT_PUBLIC_KEY = "a".repeat(64);
         process.env.KAFKA_BROKER = "localhost:9092";
         process.env.POSTGRES_DATABASE_URL = "postgresql://u:p@h/db";
     });
@@ -29,7 +29,7 @@ describe("validateEnv (profile service)", () => {
         const cfg = validateEnv();
         expect(cfg.serviceName).toBe("profile-service");
         expect(cfg.port).toBe(3004);
-        expect(cfg.jwtKey).toBe("a".repeat(64));
+        expect(cfg.jwtPublicKey).toBe("a".repeat(64));
         expect(cfg.kafkaBroker).toBe("localhost:9092");
     });
 
@@ -41,19 +41,19 @@ describe("validateEnv (profile service)", () => {
         expect(cfg.port).toBe(9999);
     });
 
-    it("throws EnvValidationError when JWT_KEY is missing", () => {
-        delete process.env.JWT_KEY;
+    it("throws EnvValidationError when JWT_PUBLIC_KEY is missing", () => {
+        delete process.env.JWT_PUBLIC_KEY;
         expect(() => validateEnv()).toThrow(EnvValidationError);
     });
 
-    it("throws when JWT_KEY is exactly 32 characters (wrong length)", () => {
-        process.env.JWT_KEY = "a".repeat(32);
-        expect(() => validateEnv()).toThrow(/JWT_KEY must be exactly 64 hex characters/);
+    it("accepts JWT_PUBLIC_KEY of any length (no length validation)", () => {
+        process.env.JWT_PUBLIC_KEY = "a".repeat(32);
+        expect(() => validateEnv()).not.toThrow();
     });
 
-    it("throws when JWT_KEY is 64 chars but not valid hex", () => {
-        process.env.JWT_KEY = "z".repeat(64);
-        expect(() => validateEnv()).toThrow(/JWT_KEY must be exactly 64 hex characters/);
+    it("accepts non-hex JWT_PUBLIC_KEY (no format validation)", () => {
+        process.env.JWT_PUBLIC_KEY = "z".repeat(64);
+        expect(() => validateEnv()).not.toThrow();
     });
 
     it("throws when KAFKA_BROKER is missing", () => {
@@ -70,7 +70,7 @@ describe("validateEnv (profile service)", () => {
     });
 
     it("collects ALL missing vars into a single EnvValidationError", () => {
-        delete process.env.JWT_KEY;
+        delete process.env.JWT_PUBLIC_KEY;
         delete process.env.KAFKA_BROKER;
         delete process.env.POSTGRES_DATABASE_URL;
         delete process.env.PG_HOST;
@@ -83,7 +83,7 @@ describe("validateEnv (profile service)", () => {
             expect(err).toBeInstanceOf(EnvValidationError);
             const issues = (err as EnvValidationError).issues;
             expect(issues).toHaveLength(3);
-            expect(issues.some((i) => i.startsWith("JWT_KEY"))).toBe(true);
+            expect(issues.some((i) => i.startsWith("JWT_PUBLIC_KEY"))).toBe(true);
             expect(issues.some((i) => i.startsWith("KAFKA_BROKER"))).toBe(true);
             expect(issues.some((i) => i.startsWith("Postgres"))).toBe(true);
         }
@@ -99,9 +99,9 @@ describe("validateEnv (profile service)", () => {
         expect(cfg.postgresConfigured).toBe(true);
     });
 
-    it("rejects empty-string JWT_KEY (whitespace-only is also rejected)", () => {
-        process.env.JWT_KEY = "   ";
-        expect(() => validateEnv()).toThrow(/JWT_KEY/);
+    it("rejects empty-string JWT_PUBLIC_KEY (whitespace-only is also rejected)", () => {
+        process.env.JWT_PUBLIC_KEY = "   ";
+        expect(() => validateEnv()).toThrow(/JWT_PUBLIC_KEY/);
     });
 
     it("rejects PORT that is not a valid integer", () => {
@@ -110,9 +110,9 @@ describe("validateEnv (profile service)", () => {
         expect(cfg.port).toBeNaN(); // parseInt may return NaN, but we accept it here
     });
 
-    it("trims whitespace from JWT_KEY before validation", () => {
-        process.env.JWT_KEY = "  " + "a".repeat(64) + "  ";
+    it("trims whitespace from JWT_PUBLIC_KEY before validation", () => {
+        process.env.JWT_PUBLIC_KEY = "  " + "a".repeat(64) + "  ";
         const cfg = validateEnv();
-        expect(cfg.jwtKey).toBe("a".repeat(64));
+        expect(cfg.jwtPublicKey).toBe("a".repeat(64));
     });
 });

@@ -1,8 +1,8 @@
 """
 JWT Authentication Middleware for Speech Service
 
-Validates JWT tokens from Authorization header using shared secret.
-Integrates with the same JWT_KEY used by other Langphy services.
+Validates JWT tokens from Authorization header using RS256 public key.
+Integrates with the same JWT_PUBLIC_KEY used by other Langphy services.
 """
 import logging
 from typing import Optional
@@ -46,7 +46,7 @@ async def get_current_user(
     try:
         payload = jwt.decode(
             token,
-            settings.JWT_KEY,
+            settings.JWT_PUBLIC_KEY,
             algorithms=[settings.JWT_ALGORITHM],
             audience=settings.JWT_AUDIENCE,
             issuer=settings.JWT_ISSUER,

@@ -10,6 +10,7 @@ export const Category = createContentModel({
     collectionEnv: "CATEGORY_COLLECTION",
     defaultCollection: "categories",
     timestamps: false,
+    indexes: [["position_at"], ["slug"]],
     fields: {
         // _id: default Mongoose ObjectId (live data stores ObjectId; keep default)
         title: {

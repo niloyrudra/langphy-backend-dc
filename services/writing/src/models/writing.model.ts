@@ -10,6 +10,7 @@ export const Writing = createContentModel({
     collectionEnv: "WRITING_COLLECTION",
     defaultCollection: "writings",
     timestamps: false,
+    indexes: [["categoryId", "unitId"]],
     fields: {
         // _id: default Mongoose ObjectId (live data stores ObjectId; keep default)
         categoryId: {

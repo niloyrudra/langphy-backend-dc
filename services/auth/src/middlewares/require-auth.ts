@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
-import jwt from "jsonwebtoken";
+import { verifyJwt } from "@langphy/shared";
 
 interface JwtPayload {
     id: string;
@@ -25,10 +25,7 @@ export const requireAuth = ( req: AuthRequest, res: Response, next: NextFunction
     const token = authHeader.split(" ")[1];
 
     try {
-        const payload = jwt.verify(
-            token,
-            process.env.JWT_KEY!
-        ) as JwtPayload;
+        const payload = verifyJwt<JwtPayload>(token);
 
         req.user = payload;
         next();

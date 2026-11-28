@@ -10,6 +10,7 @@ export const Speaking = createContentModel({
     collectionEnv: "SPEAKING_COLLECTION",
     defaultCollection: "speakings",
     timestamps: false,
+    indexes: [["categoryId", "unitId"]],
     fields: {
         // _id: default Mongoose ObjectId (live data stores ObjectId; keep default)
         categoryId: {

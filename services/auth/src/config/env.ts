@@ -2,19 +2,18 @@
  * Centralised startup env validation. Called once at boot from index.ts.
  *
  * We refuse to start if anything critical is missing or weak, instead of
- * silently running with `undefined` JWT_KEY and producing tokens nobody
- * can verify later.
+ * silently running with `undefined` JWT_PRIVATE_KEY/JWT_PUBLIC_KEY and producing
+ * tokens nobody can verify later.
  */
 
 export interface ValidatedEnv {
-    jwtKey: string;
+    jwtPrivateKey: string;
+    jwtPublicKey: string;
     kafkaBroker: string;
     serviceName: string;
     port: number;
     postgresConfigured: boolean;
 }
-
-const HEX_64 = /^[0-9a-f]{64}$/i;
 
 export class EnvValidationError extends Error {
     constructor(public readonly issues: string[]) {
@@ -26,11 +25,14 @@ export class EnvValidationError extends Error {
 export function validateEnv(env: NodeJS.ProcessEnv = process.env): ValidatedEnv {
     const issues: string[] = [];
 
-    const jwtKey = env.JWT_KEY?.trim();
-    if (!jwtKey) {
-        issues.push("JWT_KEY is not set");
-    } else if (!HEX_64.test(jwtKey)) {
-        issues.push("JWT_KEY must be exactly 64 hex characters (32 bytes). Generate with: node -e \"console.log(require('crypto').randomBytes(64).toString('hex'))\"");
+    const jwtPrivateKey = env.JWT_PRIVATE_KEY?.trim();
+    if (!jwtPrivateKey) {
+        issues.push("JWT_PRIVATE_KEY is not set (auth service must sign tokens)");
+    }
+
+    const jwtPublicKey = env.JWT_PUBLIC_KEY?.trim();
+    if (!jwtPublicKey) {
+        issues.push("JWT_PUBLIC_KEY is not set");
     }
 
     const kafkaBroker = env.KAFKA_BROKER?.trim();
@@ -68,7 +70,8 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): ValidatedEnv 
     }
 
     return {
-        jwtKey: jwtKey!,
+        jwtPrivateKey: jwtPrivateKey!,
+        jwtPublicKey: jwtPublicKey!,
         kafkaBroker: kafkaBroker!,
         serviceName: env.SERVICE_NAME || "auth-service",
         port: parseInt(env.PORT || "3000", 10),

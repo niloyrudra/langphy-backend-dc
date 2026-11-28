@@ -10,6 +10,7 @@ export const Quiz = createContentModel({
     collectionEnv: "QUIZ_COLLECTION",
     defaultCollection: "quizzes",
     timestamps: false,
+    indexes: [["categoryId", "unitId"]],
     fields: {
         // _id: default Mongoose ObjectId (live data stores ObjectId; keep default)
         categoryId: {

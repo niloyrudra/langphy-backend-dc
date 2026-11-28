@@ -37,18 +37,18 @@ class TestSettings:
         settings = Settings()
         assert settings.ALLOWED_AUDIO_EXTENSIONS == {"wav", "mp3", "ogg"}
     
-    def test_validate_missing_jwt_key(self, monkeypatch):
-        """Test validation fails when JWT_KEY is missing."""
-        monkeypatch.delenv("JWT_KEY", raising=False)
+    def test_validate_missing_jwt_public_key(self, monkeypatch):
+        """Test validation fails when JWT_PUBLIC_KEY is missing."""
+        monkeypatch.delenv("JWT_PUBLIC_KEY", raising=False)
         monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
         
         settings = Settings()
-        with pytest.raises(ValueError, match="JWT_KEY must be set"):
+        with pytest.raises(ValueError, match="JWT_PUBLIC_KEY must be set"):
             settings.validate()
     
-    def test_validate_test_jwt_key_allowed_in_tests(self, monkeypatch):
-        """Test that test JWT key is allowed during pytest."""
-        monkeypatch.setenv("JWT_KEY", "test-secret-key-for-testing-only")
+    def test_validate_test_jwt_public_key_allowed_in_tests(self, monkeypatch):
+        """Test that test JWT public key is allowed during pytest."""
+        monkeypatch.setenv("JWT_PUBLIC_KEY", "test-public-key")
         # PYTEST_CURRENT_TEST is set by pytest automatically
         
         settings = Settings()

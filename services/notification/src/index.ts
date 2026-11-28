@@ -31,18 +31,22 @@ app.use( NotificationRouter );
 app.use( errorHandler );
 
 const start = async () => {
-    try{
+    // Kafka is not optional for this service — it consumes user events and
+    // produces notifications. If Kafka is unavailable at boot, exit so the
+    // container restarts and the healthcheck fails instead of silently
+    // booting as a zombie (HTTP up, Kafka dead).
+    try {
         await ensureTopics();
         await initConsumer();
+    } catch (err) {
+        console.error("[FATAL] Kafka consumer failed to start:", err);
+        process.exit(1);
     }
-    catch(err) {
-        console.log( "Notifications - Kafka consumer failed:", err );
-    }
-    try{
+    try {
         await initProducer();
-    }
-    catch(err) {
-        console.log( "Notifications - Kafka producer failed:", err );
+    } catch (err) {
+        console.error("[FATAL] Kafka producer failed to start:", err);
+        process.exit(1);
     }
 
     // 👇 START CRON HERE

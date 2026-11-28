@@ -17,7 +17,8 @@ x-kafka: &kafka
   KAFKAJS_NO_PARTITIONER_WARNING: "1"
 
 x-jwt: &jwt
-  JWT_KEY: ${JWT_KEY}
+  JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
+  JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
 
 services:
 
@@ -458,7 +459,8 @@ services:
     image: niloyrudra/nlp-service
     restart: unless-stopped
     environment:
-      JWT_KEY: ${JWT_KEY}
+      # RS256 public key for verifying tokens issued by auth service
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       # Shared service-to-service secret for the speech-worker -> NLP call
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
     deploy:
@@ -491,7 +493,8 @@ services:
       WHISPER_COMPUTE_TYPE: int8
       WHISPER_NUM_WORKERS: "1"
       HF_HOME: /root/.cache/huggingface
-      JWT_KEY: ${JWT_KEY}
+      # RS256 public key for verifying tokens issued by auth service
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
     volumes:
       - audio_tmp:/tmp
