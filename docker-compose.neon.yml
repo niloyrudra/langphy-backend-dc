@@ -14,6 +14,8 @@ x-kafka: &kafka
 
 x-jwt: &jwt
   JWT_KEY: ${JWT_KEY}
+  JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY}
+  JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
 
 x-mongo: &mongo
   MONGO_URI: ${MONGO_URI}
