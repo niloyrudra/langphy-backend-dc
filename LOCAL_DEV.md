@@ -36,11 +36,19 @@ and retention are identical to Railway.
 ```bash
 # 1) Copy + audit the env file (values match what Railway uses)
 cp .env.local .env.local.bak      # already exists in-repo; just review it
-#   Required keys: JWT_KEY (64 hex!), PG_PASSWORD, MONGO_URI, RESEND_API_KEY,
-#   *_POSTGRES_DATABASE_URL, WHISPER_* (speech build args)
+#   Required keys:
+#     JWT_KEY (64 hex!)                  ← legacy, still referenced by x-jwt anchor
+#     JWT_PRIVATE_KEY / JWT_PUBLIC_KEY   ← RS256 key pair, auth REQUIRES both to boot
+#                                            generate: openssl genrsa -out jwt_private.pem 2048
+#                                                      openssl rsa -in jwt_private.pem -pubout -out jwt_public.pem
+#     PG_PASSWORD, MONGO_URI, RESEND_API_KEY,
+#     *_POSTGRES_DATABASE_URL, WHISPER_* (speech build args)
+#   Neon mode: set POSTGRES_DATABASE_URL + per-service *_POSTGRES_DATABASE_URL
+#              to your Neon project URLs (?sslmode=require).
+#   MongoDB Atlas: set MONGO_URI to your Atlas cluster.
 
 # 2) First build is heavy (all 21 images + Whisper model bake). Grab a coffee:
-bash scripts/preflight.sh
+bash scripts/preflight.sh docker-compose.neon.yml .env.local
 ```
 
 > ⚠ `JWT_KEY` must be exactly 64 hex chars or the **auth** service refuses to boot.
@@ -110,6 +118,7 @@ Watch: `docker compose -f docker-compose.local.yml --env-file .env.local ps --fo
 |---|---|
 | `port 80 is already in use` (Windows) | another process owns 80 → free it, or map Caddy to `8080:80` in the compose and set `CADDY_URL=http://localhost:8080` |
 | auth crashes: `JWT_KEY … exactly 64 hex` | generate `node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"` → put in `.env.local` |
+| auth crashes: `JWT_PRIVATE_KEY is not set` / `JWT_PUBLIC_KEY is not set` | generate an RSA pair and paste both PEMs into `.env.local` (see §3) |
 | auth crashes: `KAFKA_BROKER is not set` | `.env.local` needs `KAFKA_BROKER=kafka:9092` (compose default) |
 | consumers never connect (TLS/SASL errors) | `KAFKA_SASL_*` must be **EMPTY** in `.env.local` (the local broker is plaintext). Fixed end-to-end: `createKafkaClient` now *ignores placeholder values* (dummy/changeme/…) and logs the connection mode at startup, and `preflight.sh` **fails early** if real SASL creds are set. After pulling the fix, rebuild `shared` + service images |
 | consumers never connect | wait ~1 min for KRaft first-boot format; check `docker compose logs kafka` |
