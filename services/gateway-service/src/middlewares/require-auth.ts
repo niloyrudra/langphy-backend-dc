@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { verifyJwt } from "@langphy/shared";
 import { NotAuthorizedError } from "../errors/not-authorized-errors.js";
+import type { JsonWebTokenError } from "jsonwebtoken";
 
 /**
  * JWT payload shape. Mirrors auth's require-auth so a token issued by
@@ -45,7 +46,13 @@ export const requireAuth = (
 
         req.user = payload;
         next();
-    } catch {
-        throw new NotAuthorizedError("Invalid token");
+    } catch (error) {
+        const err = error as JsonWebTokenError;
+        let message = "Invalid token";
+        if (err.name === "TokenExpiredError") message = "Token expired";
+        else if (err.name === "JsonWebTokenError" && err.message.includes("audience")) message = "Invalid token audience";
+        else if (err.name === "JsonWebTokenError" && err.message.includes("issuer")) message = "Invalid token issuer";
+
+        throw new NotAuthorizedError(message);
     }
 };

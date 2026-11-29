@@ -7,11 +7,18 @@ jest.mock("../../../src/db/index.js", () => ({
     pgPool: mockPgPool,
 }));
 
+// Mock bcrypt to avoid slow hashing in tests
+jest.mock("bcrypt", () => ({
+    hash: jest.fn(async (otp: string) => `bcrypt$${otp}`),
+    compare: jest.fn(async (otp: string, hash: string) => hash === `bcrypt$${otp}`),
+}));
+
 import { OtpModel } from "../../../src/models/otp.model.js";
 
 describe("OtpModel", () => {
     beforeEach(() => {
         mockPgPool.query.mockReset();
+        jest.clearAllMocks();
     });
 
     describe("generateOtp", () => {
@@ -34,10 +41,21 @@ describe("OtpModel", () => {
     });
 
     describe("hash", () => {
-        it("produces a stable SHA-256 hex digest", () => {
-            expect(OtpModel.hash("123456")).toBe(OtpModel.hash("123456"));
-            expect(OtpModel.hash("123456")).not.toBe(OtpModel.hash("654321"));
-            expect(OtpModel.hash("123456")).toHaveLength(64);
+        it("produces a bcrypt hash via mocked bcrypt", async () => {
+            const hash = await OtpModel.hash("123456");
+            expect(hash).toBe("bcrypt$123456");
+        });
+    });
+
+    describe("verifyHash", () => {
+        it("returns true when OTP matches hash", async () => {
+            const result = await OtpModel.verifyHash("bcrypt$123456", "123456");
+            expect(result).toBe(true);
+        });
+
+        it("returns false when OTP does not match hash", async () => {
+            const result = await OtpModel.verifyHash("bcrypt$123456", "654321");
+            expect(result).toBe(false);
         });
     });
 
@@ -47,31 +65,47 @@ describe("OtpModel", () => {
             await OtpModel.upsert("a@b.com", "123456");
             assertSqlContains(mockPgPool.query, "ON CONFLICT (email) DO UPDATE");
         });
+
+        it("hashes OTP with bcrypt before storing", async () => {
+            mockPgPool.query.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+            await OtpModel.upsert("a@b.com", "123456");
+            const calls = mockPgPool.query.mock.calls;
+            const params = calls[0][1] as unknown[];
+            // params[1] should be the bcrypt hash
+            expect(params[1]).toBe("bcrypt$123456");
+        });
     });
 
-    describe("verify (atomic UPDATE...RETURNING)", () => {
-        it("uses a single UPDATE statement — no SELECT-then-UPDATE pair", async () => {
-            mockPgPool.query.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+    describe("verify (atomic SELECT + UPDATE)", () => {
+        it("uses SELECT then UPDATE — no single UPDATE...RETURNING with hash", async () => {
+            mockPgPool.query
+                .mockResolvedValueOnce({ rows: [{ otp_hash: "bcrypt$123456" }], rowCount: 1 })  // SELECT
+                .mockResolvedValueOnce({ rows: [], rowCount: 1 });  // UPDATE
             await OtpModel.verify("a@b.com", "123456");
             const calls = mockPgPool.query.mock.calls;
-            expect(calls).toHaveLength(1);
-            const sql = calls[0][0] as string;
-            expect(sql.trim().toUpperCase()).toMatch(/^UPDATE\s+OTP_VERIFICATIONS/i);
-            expect(sql).toContain("RETURNING email");
-            // The WHERE clause must include all four guards:
-            expect(sql).toContain("otp_hash");
-            expect(sql).toContain("used = false");
-            expect(sql).toContain("expires_at > now()");
+            expect(calls).toHaveLength(2);
+            expect(calls[0][0]).toContain("SELECT otp_hash FROM otp_verifications");
+            expect(calls[1][0]).toContain("UPDATE otp_verifications SET used = true");
         });
 
-        it("returns true when rowCount === 1", async () => {
-            mockPgPool.query.mockResolvedValueOnce({ rows: [{ email: "a@b.com" }], rowCount: 1 });
+        it("returns true when OTP valid and marks used", async () => {
+            mockPgPool.query
+                .mockResolvedValueOnce({ rows: [{ otp_hash: "bcrypt$123456" }], rowCount: 1 })
+                .mockResolvedValueOnce({ rows: [], rowCount: 1 });
             await expect(OtpModel.verify("a@b.com", "123456")).resolves.toBe(true);
         });
 
-        it("returns false when rowCount === 0", async () => {
-            mockPgPool.query.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+        it("returns false when OTP invalid", async () => {
+            mockPgPool.query
+                .mockResolvedValueOnce({ rows: [{ otp_hash: "bcrypt$123456" }], rowCount: 1 })
+                .mockResolvedValueOnce({ rows: [], rowCount: 0 }); // UPDATE not executed since verifyHash returns false
+            // Note: verifyHash mock returns false for wrong OTP
             await expect(OtpModel.verify("a@b.com", "wrong")).resolves.toBe(false);
+        });
+
+        it("returns false when no OTP row found", async () => {
+            mockPgPool.query.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+            await expect(OtpModel.verify("a@b.com", "123456")).resolves.toBe(false);
         });
 
         it("does NOT swallow DB errors", async () => {

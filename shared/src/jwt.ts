@@ -11,6 +11,8 @@
  * Env vars:
  *   JWT_PRIVATE_KEY — PEM-encoded RSA private key (auth service only).
  *   JWT_PUBLIC_KEY  — PEM-encoded RSA public key (all verifier services).
+ *   JWT_ISSUER      — Expected "iss" claim (e.g., "langphy-auth-prod").
+ *   JWT_AUDIENCE    — Expected "aud" claim (e.g., "langphy-mobile-prod").
  *
  * Both keys can be generated once:
  *   openssl genrsa -out jwt_private.pem 2048
@@ -23,6 +25,8 @@ import { z } from "zod";
 
 const JWT_PRIVATE_KEY = process.env.JWT_PRIVATE_KEY;
 const JWT_PUBLIC_KEY = process.env.JWT_PUBLIC_KEY;
+const JWT_ISSUER = process.env.JWT_ISSUER;
+const JWT_AUDIENCE = process.env.JWT_AUDIENCE;
 
 if (!JWT_PRIVATE_KEY && !JWT_PUBLIC_KEY) {
     throw new Error(
@@ -36,10 +40,14 @@ if (!JWT_PRIVATE_KEY && !JWT_PUBLIC_KEY) {
 const DEFAULT_SIGN_OPTIONS: SignOptions = {
     algorithm: "RS256",
     expiresIn: "1h",
+    ...(JWT_ISSUER ? { issuer: JWT_ISSUER } : {}),
+    ...(JWT_AUDIENCE ? { audience: JWT_AUDIENCE } : {}),
 };
 
 const DEFAULT_VERIFY_OPTIONS: VerifyOptions = {
     algorithms: ["RS256"],
+    ...(JWT_ISSUER ? { issuer: JWT_ISSUER } : {}),
+    ...(JWT_AUDIENCE ? { audience: JWT_AUDIENCE } : {}),
 };
 
 /**

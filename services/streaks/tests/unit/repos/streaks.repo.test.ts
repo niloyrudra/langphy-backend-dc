@@ -259,12 +259,9 @@ describe("StreakRepo", () => {
             expect(txSqls[0]).toBe("BEGIN");
             expect(txSqls[txSqls.length - 1]).toBe("COMMIT");
             expect(client.release).toHaveBeenCalledTimes(1);
-            // Tombstone INSERT ran on the pool (not the client).
-            const poolSqls = mockPgPool.query.mock.calls.map(
-                (c) => c[0] as string,
-            );
+            // Tombstone INSERT ran on the client (inside the transaction).
             expect(
-                poolSqls.some((s) => s.includes("deleted_users")),
+                txSqls.some((s) => s.includes("deleted_users")),
             ).toBe(true);
         });
     });

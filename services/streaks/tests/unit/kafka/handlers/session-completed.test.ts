@@ -75,53 +75,56 @@ describe("SessionCompletedHandler", () => {
     });
 
     it("skips when event already processed", async () => {
-        // exists() → true
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [{}],
-            rowCount: 1,
-        });
+        // exists() → true (runs on client inside tx)
+        mockClientObj.query
+            // BEGIN
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+            // EventIndexModel.exists
+            .mockResolvedValueOnce({ rows: [{}], rowCount: 1 })
+            // COMMIT
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 });
 
         await handler.handle(baseEvent, ctx);
 
-        // No client queries (no BEGIN), no producer send, no second query.
-        expect(mockClientObj.query).not.toHaveBeenCalled();
+        // Client queries: BEGIN, exists, COMMIT
+        expect(mockClientObj.query).toHaveBeenCalledTimes(3);
         expect(mockProducer.send).not.toHaveBeenCalled();
     });
 
     it("skips when user has been tombstoned", async () => {
         // exists() → false (not in event_inbox)
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [],
-            rowCount: 0,
-        });
-        // DeletedUsersRepo.exists() → true
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [{}],
-            rowCount: 1,
-        });
+        mockClientObj.query
+            // BEGIN
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+            // EventIndexModel.exists
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+            // DeletedUsersRepo.exists
+            .mockResolvedValueOnce({ rows: [{}], rowCount: 1 })
+            // EventIndexModel.markProcessed
+            .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+            // COMMIT
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 });
 
         await handler.handle(baseEvent, ctx);
 
-        expect(mockClientObj.query).not.toHaveBeenCalled();
+        // Client queries: BEGIN, exists, deleted_users check, markProcessed, COMMIT
+        expect(mockClientObj.query).toHaveBeenCalledTimes(5);
         expect(mockProducer.send).not.toHaveBeenCalled();
     });
 
     it("marks ineligible events processed and skips tx", async () => {
         // exists() → false
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [],
-            rowCount: 0,
-        });
-        // deleted_users → false
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [],
-            rowCount: 0,
-        });
-        // markProcessed → success
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [],
-            rowCount: 1,
-        });
+        mockClientObj.query
+            // BEGIN
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+            // EventIndexModel.exists
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+            // DeletedUsersRepo.exists
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+            // EventIndexModel.markProcessed
+            .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+            // COMMIT
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 });
 
         const ineligible = {
             ...baseEvent,
@@ -135,77 +138,69 @@ describe("SessionCompletedHandler", () => {
 
         await handler.handle(ineligible, ctx);
 
-        expect(mockClientObj.query).not.toHaveBeenCalled();
+        // Client queries: BEGIN, exists, deleted_users check, markProcessed, COMMIT
+        expect(mockClientObj.query).toHaveBeenCalledTimes(5);
         expect(mockProducer.send).not.toHaveBeenCalled();
-        // The third query was the event_inbox INSERT.
-        const sqls = mockPgPool.query.mock.calls.map(
+        // The fourth query was the event_inbox INSERT.
+        const sqls = mockClientObj.query.mock.calls.map(
             (c) => c[0] as string,
         );
-        expect(sqls[2]).toContain("INSERT INTO event_inbox");
+        expect(sqls[3]).toContain("INSERT INTO event_inbox");
     });
 
     it("applies activity and publishes streak.updated when changed", async () => {
         // exists() → false
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [],
-            rowCount: 0,
-        });
         // deleted_users → false
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [],
-            rowCount: 0,
-        });
-        // Begin tx:
+        // tx:
         //   BEGIN
-        mockClientObj.query.mockResolvedValueOnce({ rows: [], rowCount: 0 });
-        //   upsertStreakRow → existing user, streak=4, last_activity_date=yesterday
-        mockClientObj.query.mockResolvedValueOnce({
-            rows: [
-                {
-                    id: "abc",
-                    user_id: baseEvent.user_id,
-                    current_streak: 4,
-                    longest_streak: 4,
-                    last_activity_date: "2025-01-14",
-                    user_timezone: "Europe/Berlin",
-                    created_at: new Date(),
-                    updated_at: new Date(),
-                },
-            ],
-            rowCount: 1,
-        });
-        //   applyDailyIncrement → current_streak=1
-        mockClientObj.query.mockResolvedValueOnce({
-            rows: [
-                {
-                    id: "abc",
-                    user_id: baseEvent.user_id,
-                    current_streak: 1,
-                    longest_streak: 1,
-                    last_activity_date: "2025-01-15",
-                    user_timezone: "Europe/Berlin",
-                    created_at: new Date(),
-                    updated_at: new Date(),
-                },
-            ],
-            rowCount: 1,
-        });
-        //   milestones
-        mockClientObj.query.mockResolvedValueOnce({
-            rows: [{ days: 1, label: "streak_1", sort_order: 1 }],
-            rowCount: 1,
-        });
-        //   COMMIT
-        mockClientObj.query.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+        mockClientObj.query
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // BEGIN
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // EventIndexModel.exists
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // DeletedUsersRepo.exists
+            // upsertStreakRow → existing user, streak=4, last_activity_date=yesterday
+            .mockResolvedValueOnce({
+                rows: [
+                    {
+                        id: "abc",
+                        user_id: baseEvent.user_id,
+                        current_streak: 4,
+                        longest_streak: 4,
+                        last_activity_date: "2025-01-14",
+                        user_timezone: "Europe/Berlin",
+                        created_at: new Date(),
+                        updated_at: new Date(),
+                    },
+                ],
+                rowCount: 1,
+            })
+            // applyDailyIncrement → current_streak=1
+            .mockResolvedValueOnce({
+                rows: [
+                    {
+                        id: "abc",
+                        user_id: baseEvent.user_id,
+                        current_streak: 1,
+                        longest_streak: 1,
+                        last_activity_date: "2025-01-15",
+                        user_timezone: "Europe/Berlin",
+                        created_at: new Date(),
+                        updated_at: new Date(),
+                    },
+                ],
+                rowCount: 1,
+            })
+            // milestones
+            .mockResolvedValueOnce({
+                rows: [{ days: 1, label: "streak_1", sort_order: 1 }],
+                rowCount: 1,
+            })
+            // EventIndexModel.markProcessed
+            .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+            // COMMIT
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 });
 
         // producer.send → success
         mockProducer.send.mockResolvedValueOnce(undefined as never);
-
-        // markProcessed at end
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [],
-            rowCount: 1,
-        });
 
         await handler.handle(baseEvent, ctx);
 
@@ -218,8 +213,8 @@ describe("SessionCompletedHandler", () => {
         expect(sendArgs.topic).toBe("streak.updated.v1");
         expect(sendArgs.messages[0]?.key).toBe(baseEvent.user_id);
 
-        // The last query on the pool was the markProcessed event_inbox insert.
-        const sqls = mockPgPool.query.mock.calls.map(
+        // The markProcessed was the event_inbox insert.
+        const sqls = mockClientObj.query.mock.calls.map(
             (c) => c[0] as string,
         );
         const lastInsert = sqls.filter((s) =>
@@ -230,18 +225,14 @@ describe("SessionCompletedHandler", () => {
 
     it("does NOT publish when updated=false (same-day)", async () => {
         // exists() → false
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [],
-            rowCount: 0,
-        });
         // deleted_users → false
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [],
-            rowCount: 0,
-        });
         // tx:
         mockClientObj.query
             // BEGIN
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+            // EventIndexModel.exists
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+            // DeletedUsersRepo.exists
             .mockResolvedValueOnce({ rows: [], rowCount: 0 })
             // upsert — already had a row, current_streak=4, last_activity_date=today
             .mockResolvedValueOnce({
@@ -277,14 +268,16 @@ describe("SessionCompletedHandler", () => {
             })
             // milestones
             .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+            // EventIndexModel.markProcessed
+            .mockResolvedValueOnce({ rows: [], rowCount: 1 })
             // COMMIT
             .mockResolvedValueOnce({ rows: [], rowCount: 0 });
 
         // markProcessed
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [],
-            rowCount: 1,
-        });
+        // mockPgPool.query.mockResolvedValueOnce({
+        //     rows: [],
+        //     rowCount: 1,
+        // });
 
         await handler.handle(baseEvent, ctx);
 

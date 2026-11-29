@@ -25,6 +25,14 @@ export const initProducer = async () => {
     throw new Error("Notifications - Kafka not ready after retries");
 };
 
+/** Expose producer for DLQ publishing from consumer. */
+export function getProducer() {
+    if (!producer) {
+        throw new Error("Kafka producer not initialized");
+    }
+    return producer;
+}
+
 export async function emitNotificationCreated( notification: Notification ) {
     if (!producer) {
         throw new Error("Kafka producer not initialized");

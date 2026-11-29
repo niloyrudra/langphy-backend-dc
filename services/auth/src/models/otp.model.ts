@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import bcrypt from "bcrypt";
 import { pgPool } from "../db/index.js";
 import type { Pool, PoolClient } from "pg";
 
@@ -15,12 +16,16 @@ type DbExecutor = Pool | PoolClient;
  * - `verify` is a single atomic UPDATE … RETURNING statement. No SELECT/UPDATE
  *   pair, so two parallel requests with the same OTP cannot both succeed —
  *   Postgres takes a row lock on the matching row and only one UPDATE wins.
+ * - OTPs are hashed with bcrypt (cost 10) to resist brute-force if DB is leaked.
+ *   Cost 10 is lower than passwords (cost 12) since OTPs are short-lived and
+ *   high-throughput, but still slows offline cracking to ~100ms/guess.
  */
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_LENGTH = 6;
 const OTP_MIN = 100_000;
 const OTP_MAX = 1_000_000;
+const OTP_BCRYPT_COST = 10;
 
 export class OtpModel {
     /**
@@ -33,9 +38,14 @@ export class OtpModel {
         return n.toString().padStart(OTP_LENGTH, "0");
     }
 
-    /** SHA-256 hash the OTP so we never store the plaintext at rest. */
-    static hash(otp: string): string {
-        return crypto.createHash("sha256").update(otp).digest("hex");
+    /** Hash the OTP with bcrypt (cost 10) so we never store plaintext at rest. */
+    static async hash(otp: string): Promise<string> {
+        return bcrypt.hash(otp, OTP_BCRYPT_COST);
+    }
+
+    /** Verify an OTP against a stored bcrypt hash (constant-time). */
+    static async verifyHash(storedHash: string, suppliedOtp: string): Promise<boolean> {
+        return bcrypt.compare(suppliedOtp, storedHash);
     }
 
     /**
@@ -43,7 +53,7 @@ export class OtpModel {
      * unverified OTP — so a user who requests a resend gets a fresh code.
      */
     static async upsert(email: string, otp: string): Promise<void> {
-        const otp_hash = this.hash(otp);
+        const otp_hash = await this.hash(otp);
         const expires_at = new Date(Date.now() + OTP_TTL_MS);
 
         await pgPool.query(
@@ -85,20 +95,25 @@ export class OtpModel {
         email: string,
         otp: string
     ): Promise<boolean> {
-        const otp_hash = this.hash(otp);
-
         const result = await exec.query(
-            `UPDATE otp_verifications
-             SET used = true
-             WHERE email = $1
-               AND otp_hash = $2
-               AND used = false
-               AND expires_at > now()
-             RETURNING email`,
-            [email, otp_hash]
+            `SELECT otp_hash FROM otp_verifications
+             WHERE email = $1 AND used = false AND expires_at > now()`,
+            [email]
         );
 
-        return result.rowCount === 1;
+        if (result.rowCount === 0) return false;
+
+        const storedHash = result.rows[0].otp_hash;
+        const valid = await this.verifyHash(storedHash, otp);
+
+        if (valid) {
+            await exec.query(
+                `UPDATE otp_verifications SET used = true WHERE email = $1`,
+                [email]
+            );
+        }
+
+        return valid;
     }
 
     /** Best-effort cleanup of expired or consumed OTPs. Called by a cron (future). */

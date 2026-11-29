@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
 import { verifyJwt } from "@langphy/shared";
+import type { JsonWebTokenError } from "jsonwebtoken";
 
 interface JwtPayload {
     id: string;
@@ -31,9 +32,15 @@ export const requireAuth = ( req: AuthRequest, res: Response, next: NextFunction
         next();
     }
     catch(error) {
+        const err = error as JsonWebTokenError;
+        let message = "Invalid token";
+        if (err.name === "TokenExpiredError") message = "Token expired";
+        else if (err.name === "JsonWebTokenError" && err.message.includes("audience")) message = "Invalid token audience";
+        else if (err.name === "JsonWebTokenError" && err.message.includes("issuer")) message = "Invalid token issuer";
+
         return res.status(401).json({
             errors: [{
-                message: "Invalid token"
+                message
             }],
         });
     }

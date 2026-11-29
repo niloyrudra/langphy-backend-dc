@@ -3,12 +3,12 @@
   "version": "1.0.0",
   "description": "",
   "main": "src/index.ts",
-   "scripts": {
-     "build": "tsc -b",
-     "dev": "nodemon src/index.ts",
-     "start": "node dist/index.js",
-     "test": "jest --runInBand"
-   },
+"scripts": {
+      "build": "tsc -b",
+      "dev": "nodemon src/index.ts",
+      "start": "node dist/index.js",
+      "test": "jest --runInBand"
+    },
   "keywords": [],
   "author": "Niloy Rudra",
   "license": "ISC",

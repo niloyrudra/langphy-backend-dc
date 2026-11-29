@@ -180,6 +180,20 @@ const db = {
         if (pgPool) await pgPool.end();
     });
 
+    // Clear Redis rate limiter keys between tests to avoid cross-test pollution
+    afterEach(async () => {
+        try {
+            const { redis } = await import("../../src/config/redis.js");
+            // Flush all rate-limiter keys (prefix rl:)
+            const keys = await redis.keys("rl:*");
+            if (keys.length > 0) {
+                await redis.del(...keys);
+            }
+        } catch {
+            // Redis might not be available in some test environments
+        }
+    });
+
 // ── GET /api/users/db ──────────────────────────────────────────────────
     describe("GET /api/users/db", () => {
         it("reports the database as reachable (healthcheck)", async () => {
@@ -208,7 +222,7 @@ const db = {
             expect(rows.rowCount).toBe(1);
             const row = rows.rows[0];
             expect(row.otp_hash).not.toBe(FIXED_OTP); // never plaintext at rest
-            expect(String(row.otp_hash)).toHaveLength(64); // sha256 hex
+            expect(String(row.otp_hash)).toMatch(/^\$2b\$\d{2}\$/); // bcrypt hash format
             expect(row.used).toBe(false);
             expect(new Date(row.expires_at).getTime()).toBeGreaterThan(Date.now());
         });

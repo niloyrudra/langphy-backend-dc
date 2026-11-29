@@ -15,6 +15,7 @@
 import fs from "fs";
 import path from "path";
 import { config as dotenvConfig } from "dotenv";
+import crypto from "crypto";
 
 const TEST_ENV = path.resolve(__dirname, "..", ".env.test");
 if (fs.existsSync(TEST_ENV)) {
@@ -23,8 +24,20 @@ if (fs.existsSync(TEST_ENV)) {
 
 process.env.NODE_ENV = "test";
 
-// validateEnv() refuses to start without JWT_PUBLIC_KEY.
-process.env.JWT_PUBLIC_KEY ||= "a".repeat(64);
+// Generate a valid RSA key pair for testing (2048-bit)
+// This is done once at startup and cached in env vars
+if (!process.env.JWT_PRIVATE_KEY) {
+    const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+        publicKeyEncoding: { type: "spki", format: "pem" },
+        privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    });
+    process.env.JWT_PRIVATE_KEY = privateKey;
+    process.env.JWT_PUBLIC_KEY = publicKey;
+} else {
+    process.env.JWT_PUBLIC_KEY ||= "a".repeat(64);
+}
+
 process.env.KAFKA_BROKER ||= "localhost:9092";
 process.env.REDIS_URL ||= "redis://localhost:6379";
 

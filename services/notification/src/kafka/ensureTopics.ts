@@ -14,10 +14,10 @@ export const ensureTopics = async () => {
         TOPICS.VOCAB_SESSION_COMPLETED,
         TOPICS.VOCAB_WORD_MASTERED,
         TOPICS.VOCAB_ACHIEVEMENT_UNLOCKED,
-        // TOPICS.LESSON_COMPLETED,
         TOPICS.STREAK_UPDATED,
         TOPICS.REMINDER_TRIGGERED,
         TOPICS.NOTIFICATION_CREATED,
+        TOPICS.USERS_EVENTS_DLQ,
     ];
 
     const missing = required.filter(t => !existing.includes(t));

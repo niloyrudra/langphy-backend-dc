@@ -52,40 +52,36 @@ describe("UserDeletedHandler", () => {
     });
 
     it("skips when event already processed", async () => {
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [{}],
-            rowCount: 1,
-        });
-
-        await handler.handle(envelope, ctx);
-
-        expect(mockClientObj.query).not.toHaveBeenCalled();
-    });
-
-    it("tombstones + deletes streak + marks processed in one tx", async () => {
-        // exists() → false (not processed yet)
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [],
-            rowCount: 0,
-        });
-        // tx:
+        // exists() → true (runs on client inside tx)
         mockClientObj.query
             // BEGIN
             .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+            // EventIndexModel.exists
+            .mockResolvedValueOnce({ rows: [{}], rowCount: 1 })
+            // COMMIT
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 });
+
+        await handler.handle(envelope, ctx);
+
+        // Client queries: BEGIN, exists, COMMIT
+        expect(mockClientObj.query).toHaveBeenCalledTimes(3);
+    });
+
+    it("tombstones + deletes streak + marks processed in one tx", async () => {
+        // exists() → false (not processed yet) - runs on client
+        mockClientObj.query
+            // BEGIN
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+            // EventIndexModel.exists
+            .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+            // DeletedUsersModel.insertDeletedUser
+            .mockResolvedValueOnce({ rows: [], rowCount: 1 })
             // DELETE FROM lp_streaks
+            .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+            // EventIndexModel.markProcessed
             .mockResolvedValueOnce({ rows: [], rowCount: 1 })
             // COMMIT
             .mockResolvedValueOnce({ rows: [], rowCount: 0 });
-        // DeletedUsersModel.insertDeletedUser uses pgPool.query
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [],
-            rowCount: 1,
-        });
-        // markProcessed uses pgPool.query
-        mockPgPool.query.mockResolvedValueOnce({
-            rows: [],
-            rowCount: 1,
-        });
 
         await handler.handle(envelope, ctx);
 
@@ -95,14 +91,12 @@ describe("UserDeletedHandler", () => {
         expect(sqls[0]).toBe("BEGIN");
         expect(sqls[sqls.length - 1]).toBe("COMMIT");
 
-        const poolSqls = mockPgPool.query.mock.calls.map(
-            (c) => c[0] as string,
-        );
+        // All operations ran on the client (inside the transaction).
         expect(
-            poolSqls.some((s) => s.includes("INSERT INTO deleted_users")),
+            sqls.some((s) => s.includes("INSERT INTO deleted_users")),
         ).toBe(true);
         expect(
-            poolSqls.some((s) => s.includes("INSERT INTO event_inbox")),
+            sqls.some((s) => s.includes("INSERT INTO event_inbox")),
         ).toBe(true);
     });
 
