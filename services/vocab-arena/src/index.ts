@@ -33,6 +33,7 @@ const app: Express = express();
 // 2. Middleware
 // ─────────────────────────────────────────────────────────────────────────
 app.use(helmet());
+app.set("trust proxy", 1);
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 
 const allowedOrigins: string[] = cfg.corsOrigin
@@ -45,7 +46,7 @@ const allowedOrigins: string[] = cfg.corsOrigin
             return false;
         }
     })
-    : ["https://play.google.com"];
+    : [];
 
 app.use(
     cors({
@@ -138,16 +139,16 @@ const start = async () => {
         process.exit(1);
     }
 
-    // Start the consumer AFTER the producer is ready.
-    void initConsumer()
-        .then(() => {
-            setKafkaReady(true);
-            console.log("Kafka Vocab Arena Consumer connected");
-        })
-        .catch((err) => {
-            console.error("[vocab-arena] consumer failed to start", err);
-            setKafkaReady(false);
-        });
+    // Start the consumer and wait for it to be ready BEFORE accepting HTTP traffic.
+    try {
+        await initConsumer();
+        setKafkaReady(true);
+        console.log("Kafka Vocab Arena Consumer ready");
+    } catch (err) {
+        console.error("[vocab-arena] consumer failed to start", err);
+        setKafkaReady(false);
+        process.exit(1);
+    }
 
     httpServer = app.listen(port, "::", () => {
         console.log(`Vocab Arena Service listening on port ${port}`);

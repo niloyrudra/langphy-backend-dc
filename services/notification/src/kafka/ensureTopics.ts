@@ -18,6 +18,12 @@ export const ensureTopics = async () => {
         TOPICS.REMINDER_TRIGGERED,
         TOPICS.NOTIFICATION_CREATED,
         TOPICS.USERS_EVENTS_DLQ,
+        TOPICS.STREAKS_CONSUMER_DLQ,
+        TOPICS.PROGRESS_CONSUMER_DLQ,
+        TOPICS.PERFORMANCE_CONSUMER_DLQ,
+        TOPICS.SETTINGS_CONSUMER_DLQ,
+        TOPICS.VOCAB_ARENA_CONSUMER_DLQ,
+        TOPICS.PROFILE_CONSUMER_DLQ,
     ];
 
     const missing = required.filter(t => !existing.includes(t));

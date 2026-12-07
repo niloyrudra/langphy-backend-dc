@@ -1,5 +1,5 @@
 import { kafka } from "./kafka.client.js";
-import { connectWithRetry } from "@langphy/shared";
+import { connectWithRetry, TOPICS } from "@langphy/shared";
 import {
     SessionCompletedEventSchema,
     UserDeletedEventSchema,
@@ -9,6 +9,7 @@ import {
     type VocabSessionCompletedEvent,
 } from "@langphy/shared";
 import { topicHandlerMap, type HandlerContext } from "./handler-registry.js";
+import { producer } from "./producer.js";
 
 const serviceName = process.env.SERVICE_NAME || "streaks-service";
 const consumerGroupId = `${serviceName}-group`;
@@ -21,19 +22,61 @@ export const consumer = kafka.consumer({
     retry: { retries: 5 },
 });
 
+const MAX_RETRIES = 3;
+const RETRY_BASE_DELAY_MS = 1000;
+
+/**
+ * Publish a poison message to the streaks consumer DLQ so it can be
+ * inspected later without blocking the partition forever. Payload is
+ * intentionally redacted to avoid PII leakage in the DLQ topic.
+ */
+async function sendToDLQ(
+    topic: string,
+    partition: number,
+    message: { offset: string; key?: Buffer | null; value?: Buffer | null },
+    reason: string,
+    error?: Error,
+): Promise<void> {
+    try {
+        const dlqEvent = {
+            original_topic: topic,
+            original_partition: partition,
+            original_offset: message.offset,
+            reason,
+            error: error?.message,
+            has_payload: message.value !== null && message.value !== undefined,
+            failed_at: new Date().toISOString(),
+        };
+        await producer.send({
+            topic: TOPICS.STREAKS_CONSUMER_DLQ,
+            messages: [
+                {
+                    key: message.key?.toString() || "",
+                    value: JSON.stringify(dlqEvent),
+                },
+            ],
+        });
+        console.error(
+            `[streaks-consumer] DLQ ${reason} for ${topic}[${partition}@${message.offset}]`,
+        );
+    } catch (dlqErr) {
+        console.error(`[streaks-consumer] DLQ send failed:`, dlqErr);
+    }
+}
+
 export const initConsumer = async () => {
     await connectWithRetry(consumer, serviceName);
 
     await consumer.subscribe({
-        topic: "session.completed.v1",
+        topic: TOPICS.SESSION_COMPLETED,
         fromBeginning: false,
     });
     await consumer.subscribe({
-        topic: "vocabulary.session.completed.v1",
+        topic: TOPICS.VOCAB_SESSION_COMPLETED,
         fromBeginning: false,
     });
     await consumer.subscribe({
-        topic: "user.deleted.v1",
+        topic: TOPICS.USER_DELETED,
         fromBeginning: false,
     });
 
@@ -48,7 +91,6 @@ export const initConsumer = async () => {
                 console.warn(
                     `[streaks-consumer] empty message on ${topic}; skipping`,
                 );
-                // No data to process; safe to advance the offset.
                 await commit(topic, partition, offset);
                 return;
             }
@@ -59,12 +101,8 @@ export const initConsumer = async () => {
             try {
                 raw = JSON.parse(rawValue);
             } catch (parseErr) {
-                // Malformed JSON — log + skip. Re-delivery would never
-                // fix this.
-                console.error(
-                    `[streaks-consumer] malformed JSON on ${topic}, dropping:`,
-                    parseErr,
-                );
+                // Malformed JSON — re-delivery would never fix this.
+                await sendToDLQ(topic, partition, message, "malformed_json", parseErr as Error);
                 await commit(topic, partition, offset);
                 return;
             }
@@ -78,39 +116,51 @@ export const initConsumer = async () => {
                 return;
             }
 
+            let event: unknown;
             try {
-                if (topic === "session.completed.v1") {
-                    const event = SessionCompletedEventSchema.parse(raw);
-                    await handler.handle(event, ctx);
-                } else if (topic === "vocabulary.session.completed.v1") {
-                    const event = VocabSessionCompletedEventSchema.parse(raw);
-                    await handler.handle(event, ctx);
-                } else if (topic === "user.deleted.v1") {
-                    const event = UserDeletedEventSchema.parse(raw);
-                    await handler.handle(event, ctx);
+                if (topic === TOPICS.SESSION_COMPLETED) {
+                    event = SessionCompletedEventSchema.parse(raw);
+                } else if (topic === TOPICS.VOCAB_SESSION_COMPLETED) {
+                    event = VocabSessionCompletedEventSchema.parse(raw);
+                } else if (topic === TOPICS.USER_DELETED) {
+                    event = UserDeletedEventSchema.parse(raw);
                 } else {
                     console.warn(
                         `[streaks-consumer] unhandled topic ${topic}; skipping`,
                     );
+                    await commit(topic, partition, offset);
+                    return;
                 }
-                // Successful handler → safe to commit.
+            } catch (parseErr) {
+                // Schema validation failed — a malformed event will never
+                // become valid on redelivery. Send to DLQ and commit.
+                await sendToDLQ(topic, partition, message, "schema_parse_failed", parseErr as Error);
                 await commit(topic, partition, offset);
-            } catch (err) {
-                // Schema parse error or handler failure. DO NOT commit —
-                // let Kafka re-deliver. We still log the raw payload so
-                // a DLQ-style investigation is possible.
-                console.error(
-                    `[streaks-consumer] handler failed for ${topic} at ${partition}:${offset}:`,
-                    err,
-                );
-                console.error(
-                    `[streaks-consumer] raw message: ${rawValue}`,
-                );
-                // Re-throw so the consumer's retry/backoff kicks in for
-                // transient errors. Schema errors will keep failing —
-                // that's the cost of having no DLQ; future work can add
-                // one (TOPICS.STREAK_UPDATED_DLQ already exists).
-                throw err;
+                return;
+            }
+
+            // Handler with bounded retries. Transient DB errors may succeed
+            // on retry; persistent failures go to the DLQ.
+            let attempt = 0;
+            while (true) {
+                try {
+                    await handler.handle(event as any, ctx);
+                    await commit(topic, partition, offset);
+                    return;
+                } catch (err) {
+                    attempt++;
+                    if (attempt >= MAX_RETRIES) {
+                        await sendToDLQ(topic, partition, message, "handler_failed", err as Error);
+                        await commit(topic, partition, offset);
+                        return;
+                    }
+                    const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt - 1);
+                    console.warn(
+                        `[streaks-consumer] handler failed (attempt ${attempt}/${MAX_RETRIES}), retrying in ${delay}ms:`,
+                        err,
+                    );
+                    await new Promise((r) => setTimeout(r, delay));
+                }
             }
         },
     });

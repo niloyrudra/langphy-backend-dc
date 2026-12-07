@@ -46,3 +46,21 @@ export const publishVocabAchievementUnlocked = async (event: VocabAchievementUnl
         messages: [{ key: event.user_id, value: JSON.stringify(event) }],
     });
 };
+/** Internal low-level sender for DLQ and other raw publishes. */
+export const sendRaw = async (
+    topic: string,
+    key: string,
+    value: unknown,
+): Promise<void> => {
+    if (!started) throw new Error("Vocab-arena - Kafka producer not initialized");
+
+    await producer.send({
+        topic,
+        messages: [
+            {
+                key,
+                value: JSON.stringify(value),
+            },
+        ],
+    });
+};

@@ -1,8 +1,10 @@
-import { schedule } from "node-cron";
+import { schedule, type ScheduledTask } from "node-cron";
 import { pgPool } from "../db/index.js";
 import { emitReminderTriggered } from "../kafka/producer.js";
 import type { Notification } from "../controllers/notifications.controller.js";
 import { randomUUID } from "crypto";
+
+let reminderTask: ScheduledTask | null = null;
 
 /**
  * Runs every hour to check for users who should receive reminders.
@@ -17,7 +19,7 @@ import { randomUUID } from "crypto";
  */
 export const startDailyReminderJob = () => {
     // Run at the top of every hour
-    schedule("0 * * * *", async () => {
+    reminderTask = schedule("0 * * * *", async () => {
         console.log("Running hourly reminder job...");
 
         try {
@@ -96,6 +98,17 @@ export const startDailyReminderJob = () => {
             console.error("Hourly reminder job error:", err);
         }
     });
+};
+
+/**
+ * Stop the daily reminder cron job.
+ */
+export const stopDailyReminderJob = () => {
+    if (reminderTask) {
+        reminderTask.stop();
+        reminderTask = null;
+        console.log("Daily reminder cron job stopped");
+    }
 };
 
 // Helper method to check if current UTC time is in evening hours (18:00-22:00) for given timezone

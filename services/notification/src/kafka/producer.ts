@@ -98,3 +98,15 @@ export async function emitReminderTriggered( notification: Notification ) {
         ],
     });
 }
+
+export const shutdownProducer = async () => {
+    if (!producer) return;
+    try {
+        await producer.disconnect();
+        console.log("Notification Kafka Producer disconnected");
+    } catch (err) {
+        console.error("Notification Kafka Producer disconnect failed:", err);
+    } finally {
+        producer = null;
+    }
+};

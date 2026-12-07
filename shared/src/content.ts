@@ -12,8 +12,9 @@
  *   src/db/index.ts                   →  re-export connectMongo(...)
  *   src/index.ts                      →  bootstrapContentService(...)
  *
- * This module is standalone by design: it has NO zod/kafka coupling so the
- * content services (pure GET HTTP servers) never pull in Kafka/zod runtime code.
+ * This module is standalone by design: it has NO kafka coupling so the
+ * content services (pure GET HTTP servers) never pull in Kafka runtime code.
+ * Zod is used only for request validation (lightweight, no heavy deps).
  */
 import express, {
     type Application,
@@ -23,8 +24,10 @@ import express, {
     type Response,
     type Router,
 } from "express";
+import helmet from "helmet";
 import cors from "cors";
-import mongoose, { Schema, model, type InferSchemaType, type Model, type SchemaDefinition } from "mongoose";
+import mongoose, { Schema, model, type InferSchemaType, type Model, type SchemaDefinition, type ConnectOptions } from "mongoose";
+import { z } from "zod";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Config
@@ -67,20 +70,69 @@ export function loadContentConfig(opts: LoadContentConfigOptions): ContentConfig
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// MongoDB connection
+// MongoDB connection with retry/backoff and pooling
 // ─────────────────────────────────────────────────────────────────────────────
 
+export interface ConnectMongoOptions {
+    /** Env var name containing the MongoDB URI. */
+    envVar: string;
+    /** Human-readable label for logs. */
+    label: string;
+    /** Max connection pool size (default: 10). */
+    maxPoolSize?: number;
+    /** Min connection pool size (default: 2). */
+    minPoolSize?: number;
+    /** Socket timeout in ms (default: 30000). */
+    socketTimeoutMS?: number;
+    /** Connection timeout in ms (default: 10000). */
+    connectTimeoutMS?: number;
+    /** Max retry attempts (default: 5). */
+    maxRetries?: number;
+    /** Base retry delay in ms (default: 1000). */
+    retryBaseDelayMs?: number;
+}
+
 /**
- * Connect to the service's MongoDB. Throws if `envVar` is unset or the
- * connection fails, so the caller can decide whether to exit.
+ * Connect to the service's MongoDB with retry logic and connection pooling.
+ * Throws if `envVar` is unset or connection fails after retries.
  */
-export async function connectMongo(envVar: string, label: string): Promise<void> {
-    const uri = process.env[envVar];
+export async function connectMongo(opts: ConnectMongoOptions): Promise<void> {
+    const uri = process.env[opts.envVar];
     if (!uri) {
-        throw new Error(`${envVar} not defined!`);
+        throw new Error(`${opts.envVar} not defined!`);
     }
-    await mongoose.connect(uri);
-    console.log(`Connected to ${label} MongoDB!`);
+
+    const maxPoolSize = opts.maxPoolSize ?? 10;
+    const minPoolSize = opts.minPoolSize ?? 2;
+    const socketTimeoutMS = opts.socketTimeoutMS ?? 30000;
+    const connectTimeoutMS = opts.connectTimeoutMS ?? 10000;
+    const maxRetries = opts.maxRetries ?? 5;
+    const retryBaseDelayMs = opts.retryBaseDelayMs ?? 1000;
+
+    const mongoOpts: ConnectOptions = {
+        maxPoolSize,
+        minPoolSize,
+        socketTimeoutMS,
+        connectTimeoutMS,
+        serverSelectionTimeoutMS: connectTimeoutMS,
+    };
+
+    let attempt = 0;
+    while (true) {
+        try {
+            await mongoose.connect(uri, mongoOpts);
+            console.log(`Connected to ${opts.label} MongoDB! (pool: ${minPoolSize}-${maxPoolSize})`);
+            return;
+        } catch (err) {
+            attempt++;
+            if (attempt >= maxRetries) {
+                throw new Error(`Failed to connect to ${opts.label} MongoDB after ${maxRetries} attempts: ${err}`);
+            }
+            const delay = retryBaseDelayMs * Math.pow(2, attempt - 1);
+            console.warn(`[${opts.label}] MongoDB connection failed (attempt ${attempt}/${maxRetries}), retrying in ${delay}ms:`, err);
+            await new Promise((r) => setTimeout(r, delay));
+        }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -127,6 +179,23 @@ export function createContentModel<TSchema extends Schema = Schema>(opts: {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Request validation schemas
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Pagination query params schema. */
+export const PaginationQuerySchema = z.object({
+    limit: z.coerce.number().int().positive().max(100).default(50),
+    offset: z.coerce.number().int().nonnegative().default(0),
+});
+
+export type PaginationQuery = z.infer<typeof PaginationQuerySchema>;
+
+/** Validate and parse pagination params from request query. */
+export function parsePaginationQuery(req: Request): PaginationQuery {
+    return PaginationQuerySchema.parse(req.query);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Controllers
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -137,9 +206,9 @@ export interface ContentControllerOptions {
     resource: string;
     /** Runtime content config (from `loadContentConfig`). */
     config: ContentConfig;
-    /** Optional sort for the “get all” query — `{ position_at: 1 }` for category. */
+    /** Optional sort for the "get all" query — `{ position_at: 1 }` for category. */
     sort?: Record<string, 1 | -1>;
-    /** Param key(s) used by the “by key(s)” route (e.g. ["categoryId","unitId"]). */
+    /** Param key(s) used by the "by key(s)" route (e.g. ["categoryId","unitId"]). */
     paramKeys?: string[];
     /**
      * If true the by-key route uses `findOne` and returns a single doc
@@ -148,7 +217,7 @@ export interface ContentControllerOptions {
     single?: boolean;
     /** Label strings used in errors (overrides defaults derived from `resource`). */
     messages?: {
-        /** Shown when the “get all” query returns zero docs. */
+        /** Shown when the "get all" query returns zero docs. */
         notFound?: string;
         /** Shown when a filter param is missing. */
         invalidParam?: string;
@@ -168,6 +237,7 @@ export interface ContentControllers {
  * - version route → `{ resource, version }`
  * - data routes → set `X-Content-Version`, return docs (404 on empty)
  * - `getByKey` supports both `/:categoryId` and `/:categoryId/:unitId`
+ * - `getAll` now supports pagination via `?limit=&offset=`
  */
 export function createContentControllers(opts: ContentControllerOptions): ContentControllers {
     const { model, resource, config, sort, paramKeys, messages, single } = opts;
@@ -179,17 +249,24 @@ export function createContentControllers(opts: ContentControllerOptions): Conten
         res.status(200).json({ resource, version: config.version });
     };
 
-    const getAll: RequestHandler = async (_req, res) => {
+    const getAll: RequestHandler = async (req, res) => {
         try {
-            let query = model.find({});
+            const { limit, offset } = parsePaginationQuery(req);
+
+            let query = model.find({}).skip(offset).limit(limit);
             if (sort) query = query.sort(sort);
             const docs = await query.lean();
+
             if (docs.length === 0) {
                 return res.status(404).json({ message: notFound });
             }
             res.setHeader("X-Content-Version", String(config.version));
+            res.setHeader("X-Total-Count", String(docs.length)); // Note: only returns count of this page
             res.status(200).json(docs);
         } catch (err) {
+            if (err instanceof z.ZodError) {
+                return res.status(400).json({ errors: err.issues.map(e => ({ field: e.path.join("."), message: e.message })) });
+            }
             console.error(`${capitalize(resource)} fetching error:`, err);
             res.status(500).json({ error: serverError });
         }
@@ -253,7 +330,7 @@ export interface CreateContentRouterOptions {
     controllers: ContentControllers;
     /**
      * Param route suffix registered after `basePath` for `getByKey`.
-     * Default: "/:categoryId/:unitId?" — category overrides with "/:id".
+     * Default: "/:categoryId/:unitId" — category overrides with "/:id".
      */
     paramRoute?: string;
 }
@@ -299,6 +376,13 @@ export function createErrorHandler(opts: ErrorHandlerOptions = {}): (
 // Bootstrap
 // ─────────────────────────────────────────────────────────────────────────────
 
+export interface CorsOptions {
+    /** Allowed origins (comma-separated). If not set, CORS is disabled. */
+    allowedOrigins?: string;
+    /** Allow credentials (cookies, auth headers). Default: false. */
+    credentials?: boolean;
+}
+
 export interface BootstrapContentServiceOptions {
     /** Service router (built via `createContentRouter`). */
     router: Router;
@@ -310,19 +394,22 @@ export interface BootstrapContentServiceOptions {
     defaultPort: number;
     /** Label passed to `connectMongo` (defaults to `serviceName`). */
     mongoLabel?: string;
-    /** Enables CORS (default: false — matches category/unit/quiz). */
-    enableCors?: boolean;
+    /** CORS options. If not provided, CORS is disabled. */
+    cors?: CorsOptions;
+    /** MongoDB connection options (pooling, timeouts, retries). */
+    mongo?: Omit<ConnectMongoOptions, "envVar" | "label">;
     /** Response body for the JSON 404 catch-all (default: `{ error: "Route not found!" }`). */
     notFoundBody?: unknown;
 }
 
 /**
  * Bootstrap a content service:
- *  1. JSON body parser + router
- *  2. JSON 404 catch-all
- *  3. error-handler middleware
- *  4. awaited `connectMongo()` → `process.exit(1)` on boot failure
- *  5. listen on PORT (default `defaultPort`), all interfaces
+ *  1. Security headers (helmet), JSON body parser, restrictive CORS
+ *  2. Router
+ *  3. JSON 404 catch-all
+ *  4. Error handler middleware
+ *  5. Awaited `connectMongo()` with retry/backoff → `process.exit(1)` on boot failure
+ *  6. Listen on PORT (default `defaultPort`), all interfaces
  */
 export async function bootstrapContentService(opts: BootstrapContentServiceOptions): Promise<void> {
     const {
@@ -331,13 +418,31 @@ export async function bootstrapContentService(opts: BootstrapContentServiceOptio
         serviceName,
         defaultPort,
         mongoLabel,
-        enableCors,
+        cors: corsOpts,
+        mongo: mongoOpts,
         notFoundBody,
     } = opts;
 
     const app: Application = express();
-    app.use(express.json());
-    if (enableCors) app.use(cors());
+
+    // Security headers
+    app.use(helmet({
+        contentSecurityPolicy: false, // API services typically don't need CSP
+        crossOriginEmbedderPolicy: false,
+    }));
+
+    app.set("trust proxy", 1);
+    app.use(express.json({ limit: "1mb" }));
+
+    // Restrictive CORS - only enabled if allowedOrigins provided
+    if (corsOpts?.allowedOrigins) {
+        const origins = corsOpts.allowedOrigins.split(",").map(o => o.trim()).filter(Boolean);
+        app.use(cors({
+            origin: origins,
+            credentials: corsOpts.credentials ?? false,
+        }));
+    }
+
     app.use(router);
     app.use((_req, res) => {
         res.status(404).json(notFoundBody ?? { error: "Route not found!" });
@@ -346,7 +451,11 @@ export async function bootstrapContentService(opts: BootstrapContentServiceOptio
 
     const label = mongoLabel ?? serviceName;
     try {
-        await connectMongo(mongoEnvVar, label);
+        await connectMongo({
+            envVar: mongoEnvVar,
+            label,
+            ...mongoOpts,
+        });
     } catch (err) {
         console.error(`Failed to connect to ${label} MongoDB:`, err);
         process.exit(1);

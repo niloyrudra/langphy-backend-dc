@@ -31,6 +31,7 @@ const app: Express = express();
 // 2. Middleware
 // ─────────────────────────────────────────────────────────────────────────
 app.use(helmet());
+app.set("trust proxy", 1);
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 
 const allowedOrigins: string[] = process.env.CORS_ORIGIN
@@ -43,7 +44,7 @@ const allowedOrigins: string[] = process.env.CORS_ORIGIN
               return false;
           }
       })
-    : ["https://play.google.com"];
+    : [];
 
 app.use(
     cors({

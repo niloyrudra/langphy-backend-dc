@@ -13,7 +13,7 @@ import { pgPool } from "../db/index.js";
 import { EventIndexModel } from "../models/eventIndex.model.js";
 import { ProgressRepo } from "../repos/progress.repo.js";
 import { DeletedUsersRepo } from "../repos/deleted-users.repo.js";
-import { publishProgressUpdated } from "./producer.js";
+import { publishProgressUpdated, sendRaw } from "./producer.js";
 
 const serviceName = process.env.SERVICE_NAME! ? process.env.SERVICE_NAME : 'progress-service';
 const consumerGroupId = serviceName + '-group';
@@ -25,6 +25,41 @@ export const consumer = kafka.consumer({
     maxBytesPerPartition: 1_048_576,
     retry: { retries: 5 },
 });
+
+const MAX_RETRIES = 3;
+const RETRY_BASE_DELAY_MS = 1000;
+
+/**
+ * Publish a poison message to the progress consumer DLQ so it can be
+ * inspected later without blocking the partition forever. Payload is
+ * intentionally redacted to avoid PII leakage in the DLQ topic.
+ */
+async function sendToDLQ(
+    topic: string,
+    partition: number,
+    message: { offset: string; key?: Buffer | null; value?: Buffer | null },
+    reason: string,
+    error?: Error,
+): Promise<void> {
+    try {
+        const dlqEvent = {
+            original_topic: topic,
+            original_partition: partition,
+            original_offset: message.offset,
+            reason,
+            error: error?.message,
+            has_payload: message.value !== null && message.value !== undefined,
+            payload_length: message.value?.toString().length ?? 0,
+            failed_at: new Date().toISOString(),
+        };
+        await sendRaw(TOPICS.PROGRESS_CONSUMER_DLQ, message.key?.toString() || "", dlqEvent);
+        console.error(
+            `[progress-consumer] DLQ ${reason} for ${topic}[${partition}@${message.offset}]`,
+        );
+    } catch (dlqErr) {
+        console.error(`[progress-consumer] DLQ send failed:`, dlqErr);
+    }
+}
 
 export const initConsumer = async () => {
     await connectWithRetry(consumer, serviceName);
@@ -58,8 +93,8 @@ export const initConsumer = async () => {
             try {
                 raw = JSON.parse(rawValue);
             } catch (parseErr) {
-                // Malformed JSON — log + skip. Re-delivery would never fix this.
-                console.error(`[progress-consumer] malformed JSON on ${topic}, dropping:`, parseErr);
+                // Malformed JSON — re-delivery would never fix this.
+                await sendToDLQ(topic, partition, message, "malformed_json", parseErr as Error);
                 await commit(topic, partition, offset);
                 return;
             }
@@ -68,47 +103,68 @@ export const initConsumer = async () => {
                 const event = LessonCompletedEventSchema.safeParse(raw);
 
                 if ( !event.success ) {
-                    // Schema mismatch — unprocessable; log + skip to avoid a retry loop.
-                    console.error(`[progress-consumer] schema validation failed for ${topic}:`, event.error);
-                    console.error(`[progress-consumer] raw message: ${rawValue}`);
+                    // Schema mismatch — unprocessable; send to DLQ to avoid a retry loop.
+                    await sendToDLQ(topic, partition, message, "schema_parse_failed", event.error as Error);
                     await commit(topic, partition, offset);
                     return;
                 }
 
-                try {
-                    await handleLessonCompleted(event.data);
-                } catch (err) {
-                    // DB / transaction failure — DO NOT commit, so Kafka re-delivers.
-                    console.error(`[progress-consumer] handler failed for ${topic} at ${partition}:${offset}:`, err);
-                    console.error(`[progress-consumer] raw message: ${rawValue}`);
-                    throw err;
+                // Handler with bounded retries. Transient DB errors may succeed
+                // on retry; persistent failures go to the DLQ.
+                let attempt = 0;
+                while (true) {
+                    try {
+                        await handleLessonCompleted(event.data);
+                        await commit(topic, partition, offset);
+                        return;
+                    } catch (err) {
+                        attempt++;
+                        if (attempt >= MAX_RETRIES) {
+                            await sendToDLQ(topic, partition, message, "handler_failed", err as Error);
+                            await commit(topic, partition, offset);
+                            return;
+                        }
+                        const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt - 1);
+                        console.warn(
+                            `[progress-consumer] handler failed (attempt ${attempt}/${MAX_RETRIES}), retrying in ${delay}ms:`,
+                            err,
+                        );
+                        await new Promise((r) => setTimeout(r, delay));
+                    }
                 }
-
-                await commit(topic, partition, offset);
-                return;
             }
 
             if ( topic === TOPICS.USER_DELETED ) {
                 const event = UserDeletedEventSchema.safeParse(raw);
 
                 if ( !event.success ) {
-                    console.error(`[progress-consumer] schema validation failed for ${topic}:`, event.error);
-                    console.error(`[progress-consumer] raw message: ${rawValue}`);
+                    await sendToDLQ(topic, partition, message, "schema_parse_failed", event.error as Error);
                     await commit(topic, partition, offset);
                     return;
                 }
 
-                try {
-                    await handleUserDeleted(event.data);
-                } catch (err) {
-                    // DB / transaction failure — DO NOT commit, so Kafka re-delivers.
-                    console.error(`[progress-consumer] handler failed for ${topic} at ${partition}:${offset}:`, err);
-                    console.error(`[progress-consumer] raw message: ${rawValue}`);
-                    throw err;
+                // Handler with bounded retries.
+                let attempt = 0;
+                while (true) {
+                    try {
+                        await handleUserDeleted(event.data);
+                        await commit(topic, partition, offset);
+                        return;
+                    } catch (err) {
+                        attempt++;
+                        if (attempt >= MAX_RETRIES) {
+                            await sendToDLQ(topic, partition, message, "handler_failed", err as Error);
+                            await commit(topic, partition, offset);
+                            return;
+                        }
+                        const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt - 1);
+                        console.warn(
+                            `[progress-consumer] handler failed (attempt ${attempt}/${MAX_RETRIES}), retrying in ${delay}ms:`,
+                            err,
+                        );
+                        await new Promise((r) => setTimeout(r, delay));
+                    }
                 }
-
-                await commit(topic, partition, offset);
-                return;
             }
 
             // Subscribed topics are exhaustive; safety net for stray messages.

@@ -70,7 +70,7 @@ There are **no unit/e2e tests** in this repo (the templates folder documents a p
 | auth | 3000 | Signup (OTP), signin, JWT issue, password reset, account delete; **publishes** `user.registered.v1`, `user.deleted.v1` |
 | streaks | 3001 | Streak math; **consumes** `session.completed` |
 | progress | 3002 | Lesson/word progress; **consumes** `lesson.completed` |
-| performance | 3003 | Analytics; no Kafka |
+| performance | 3003 | Analytics; **consumes** `session.completed.v1` / `user.deleted.v1` |
 | profile | 3004 | User profile; **consumes** `user.registered.v1` |
 | settings | 3005 | App preferences; **consumes** user events |
 | notification | 4011 | Push notifications + cron-driven reminders; **consumes** many topics |
@@ -159,7 +159,7 @@ MongoDB-backed services (category/unit/quiz/etc.) drop the `kafka/` and `repos/`
 /api/writing/*    → writing:4006
 /api/listening/*  → listening:4007
 /api/nlp/*        → nlp:8000
-/api/speech/*     → speech-api:8001 (50MB body cap, 120s timeout)
+/api/speech/*     → speech-api:8001 (10MB body cap, 120s timeout)
 ```
 
 The Caddy image (`infra/caddy/Dockerfile`) bakes the Caddyfile in — do not mount it as a volume on Railway.

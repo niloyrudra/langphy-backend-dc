@@ -1,3 +1,4 @@
+import { createKafkaClient } from "@langphy/shared";
 import {
     connectWithRetry,
     SettingsUpdatedEventSchema,
@@ -24,6 +25,50 @@ export const consumer = kafka.consumer({
     maxBytesPerPartition: 1_048_576,
     retry: { retries: 5 },
 });
+
+const MAX_RETRIES = 3;
+const RETRY_BASE_DELAY_MS = 1000;
+
+// ─── DLQ helper (lazy producer) ───
+let dlqProducer: ReturnType<ReturnType<typeof createKafkaClient>["producer"]> | null = null;
+
+async function getDlqProducer() {
+    if (!dlqProducer) {
+        const kafka = createKafkaClient("settings-dlq");
+        dlqProducer = kafka.producer();
+        await dlqProducer.connect();
+    }
+    return dlqProducer;
+}
+
+async function sendToDlq(
+    topic: string,
+    partition: number,
+    message: { offset: string; key?: Buffer | null; value?: Buffer | null },
+    reason: string,
+    error?: Error,
+): Promise<void> {
+    try {
+        const producer = await getDlqProducer();
+        const dlqEvent = {
+            original_topic: topic,
+            original_partition: partition,
+            original_offset: message.offset,
+            reason,
+            error: error?.message,
+            has_payload: message.value !== null && message.value !== undefined,
+            payload_length: message.value?.toString().length ?? 0,
+            failed_at: new Date().toISOString(),
+        };
+        await producer.send({
+            topic: TOPICS.SETTINGS_CONSUMER_DLQ,
+            messages: [{ key: message.key?.toString() || "", value: JSON.stringify(dlqEvent) }],
+        });
+        console.error(`[settings-consumer] DLQ ${reason} for ${topic}[${partition}@${message.offset}]`);
+    } catch (dlqErr) {
+        console.error(`[settings-consumer] DLQ send failed:`, dlqErr);
+    }
+}
 
 export const initSettingsConsumers = async () => {
     await connectWithRetry(consumer, serviceName);
@@ -66,8 +111,9 @@ export const initSettingsConsumers = async () => {
             try {
                 raw = JSON.parse(rawValue);
             } catch (parseErr) {
-                // Malformed JSON — log + skip. Re-delivery would never fix this.
+                // Malformed JSON — re-delivery would never fix this.
                 console.error(`[settings-consumer] malformed JSON on ${topic}, dropping:`, parseErr);
+                await sendToDlq(topic, partition, message, "malformed_json", parseErr as Error);
                 await commit(topic, partition, offset);
                 return;
             }
@@ -76,24 +122,35 @@ export const initSettingsConsumers = async () => {
                 const event = SettingsUpdatedEventSchema.safeParse(raw);
 
                 if ( !event.success ) {
-                    // Schema mismatch — unprocessable; log + skip to avoid a retry loop.
                     console.error(`[settings-consumer] schema validation failed for ${topic}:`, event.error);
-                    console.error(`[settings-consumer] raw message: ${rawValue}`);
+                    await sendToDlq(topic, partition, message, "schema_parse_failed", event.error as Error);
                     await commit(topic, partition, offset);
                     return;
                 }
 
-                try {
-                    await handleSettingsUpdated(event.data);
-                } catch (err) {
-                    // DB / transaction failure — DO NOT commit, so Kafka re-delivers.
-                    console.error(`[settings-consumer] handler failed for ${topic} at ${partition}:${offset}:`, err);
-                    console.error(`[settings-consumer] raw message: ${rawValue}`);
-                    throw err;
+                // Handler with bounded retries.
+                let attempt = 0;
+                while (true) {
+                    try {
+                        await handleSettingsUpdated(event.data);
+                        await commit(topic, partition, offset);
+                        return;
+                    } catch (err) {
+                        attempt++;
+                        if (attempt >= MAX_RETRIES) {
+                            console.error(`[settings-consumer] handler failed for ${topic} at ${partition}:${offset}:`, err);
+                            await sendToDlq(topic, partition, message, "handler_failed", err as Error);
+                            await commit(topic, partition, offset);
+                            return;
+                        }
+                        const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt - 1);
+                        console.warn(
+                            `[settings-consumer] handler failed (attempt ${attempt}/${MAX_RETRIES}), retrying in ${delay}ms:`,
+                            err,
+                        );
+                        await new Promise((r) => setTimeout(r, delay));
+                    }
                 }
-
-                await commit(topic, partition, offset);
-                return;
             }
 
             if ( topic === TOPICS.USER_REGISTERED ) {
@@ -101,22 +158,34 @@ export const initSettingsConsumers = async () => {
 
                 if ( !event.success ) {
                     console.error(`[settings-consumer] schema validation failed for ${topic}:`, event.error);
-                    console.error(`[settings-consumer] raw message: ${rawValue}`);
+                    await sendToDlq(topic, partition, message, "schema_parse_failed", event.error as Error);
                     await commit(topic, partition, offset);
                     return;
                 }
 
-                try {
-                    await handleUserRegistered(event.data);
-                } catch (err) {
-                    // DB / transaction failure — DO NOT commit, so Kafka re-delivers.
-                    console.error(`[settings-consumer] handler failed for ${topic} at ${partition}:${offset}:`, err);
-                    console.error(`[settings-consumer] raw message: ${rawValue}`);
-                    throw err;
+                // Handler with bounded retries.
+                let attempt = 0;
+                while (true) {
+                    try {
+                        await handleUserRegistered(event.data);
+                        await commit(topic, partition, offset);
+                        return;
+                    } catch (err) {
+                        attempt++;
+                        if (attempt >= MAX_RETRIES) {
+                            console.error(`[settings-consumer] handler failed for ${topic} at ${partition}:${offset}:`, err);
+                            await sendToDlq(topic, partition, message, "handler_failed", err as Error);
+                            await commit(topic, partition, offset);
+                            return;
+                        }
+                        const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt - 1);
+                        console.warn(
+                            `[settings-consumer] handler failed (attempt ${attempt}/${MAX_RETRIES}), retrying in ${delay}ms:`,
+                            err,
+                        );
+                        await new Promise((r) => setTimeout(r, delay));
+                    }
                 }
-
-                await commit(topic, partition, offset);
-                return;
             }
 
             if ( topic === TOPICS.USER_DELETED ) {
@@ -124,22 +193,34 @@ export const initSettingsConsumers = async () => {
 
                 if ( !event.success ) {
                     console.error(`[settings-consumer] schema validation failed for ${topic}:`, event.error);
-                    console.error(`[settings-consumer] raw message: ${rawValue}`);
+                    await sendToDlq(topic, partition, message, "schema_parse_failed", event.error as Error);
                     await commit(topic, partition, offset);
                     return;
                 }
 
-                try {
-                    await handleUserDeleted(event.data);
-                } catch (err) {
-                    // DB / transaction failure — DO NOT commit, so Kafka re-delivers.
-                    console.error(`[settings-consumer] handler failed for ${topic} at ${partition}:${offset}:`, err);
-                    console.error(`[settings-consumer] raw message: ${rawValue}`);
-                    throw err;
+                // Handler with bounded retries.
+                let attempt = 0;
+                while (true) {
+                    try {
+                        await handleUserDeleted(event.data);
+                        await commit(topic, partition, offset);
+                        return;
+                    } catch (err) {
+                        attempt++;
+                        if (attempt >= MAX_RETRIES) {
+                            console.error(`[settings-consumer] handler failed for ${topic} at ${partition}:${offset}:`, err);
+                            await sendToDlq(topic, partition, message, "handler_failed", err as Error);
+                            await commit(topic, partition, offset);
+                            return;
+                        }
+                        const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt - 1);
+                        console.warn(
+                            `[settings-consumer] handler failed (attempt ${attempt}/${MAX_RETRIES}), retrying in ${delay}ms:`,
+                            err,
+                        );
+                        await new Promise((r) => setTimeout(r, delay));
+                    }
                 }
-
-                await commit(topic, partition, offset);
-                return;
             }
 
             // Subscribed topics are exhaustive; safety net for stray messages.
@@ -148,6 +229,7 @@ export const initSettingsConsumers = async () => {
         }
     });
 };
+
 /**
  * Applies a settings.updated.v1 event exactly once.
  *
@@ -180,13 +262,11 @@ const handleSettingsUpdated = async ( event: SettingsUpdatedEvent ) => {
         const settings = await SettingsModel.updateSettings(
             event.user_id,
             {
-                user_id: event.user_id,
                 theme: event.payload.theme ?? "light",
                 sound_effect: event.payload.sound_effect,
                 speaking_service: event.payload.speaking_service,
                 reading_service: event.payload.reading_service,
                 writing_service: event.payload.writing_service,
-                listening_service: event.payload.listening_service,
                 practice_service: event.payload.practice_service,
                 quiz_service: event.payload.quiz_service,
                 notifications: event.payload.notifications,
@@ -199,7 +279,6 @@ const handleSettingsUpdated = async ( event: SettingsUpdatedEvent ) => {
         await EventIndexModel.markProcessed( toInboxInput( event ), client );
 
         await client.query("COMMIT");
-
         if (settings) {
             console.log("✅ Settings updated for user:", event.user_id);
         } else {
@@ -249,7 +328,6 @@ const handleUserRegistered = async ( event: UserRegisteredEvent ) => {
         await EventIndexModel.markProcessed( toInboxInput( event ), client );
 
         await client.query("COMMIT");
-
         if (settings) {
             console.log("✅ Settings created for user:", event.user_id);
         } else {
@@ -264,6 +342,7 @@ const handleUserRegistered = async ( event: UserRegisteredEvent ) => {
         client.release();
     }
 };
+
 /**
  * Handles user.deleted.v1: tombstones the user and deletes their settings
  * row in one transaction.

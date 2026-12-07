@@ -33,6 +33,7 @@ const app: Express = express();
 // 2. Middleware
 // ─────────────────────────────────────────────────────────────────────────
 app.use(helmet());
+app.set("trust proxy", 1);
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 
 const allowedOrigins: string[] = cfg.corsOrigin
@@ -45,7 +46,7 @@ const allowedOrigins: string[] = cfg.corsOrigin
             return false;
         }
     })
-    : ["https://play.google.com"];
+    : [];
 
 app.use(
     cors({
@@ -141,17 +142,16 @@ const start = async () => {
         process.exit(1);
     }
 
-    // Start the consumer AFTER the producer is ready. The consumer will
-    // signal readiness via setKafkaReady() — but KafkaJS's `consumer.run`
-    // doesn't return until the loop is set up, so we set the flag
-    // synchronously here and let the consumer's own retry handle
-    // connection races.
-    void initConsumer()
-        .then(() => setKafkaReady(true))
-        .catch((err) => {
-            console.error("[streaks] consumer failed to start", err);
-            setKafkaReady(false);
-        });
+    // Start the consumer and wait for it to be ready BEFORE accepting HTTP traffic.
+    try {
+        await initConsumer();
+        setKafkaReady(true);
+        console.log("Kafka Streaks Consumer ready");
+    } catch (err) {
+        console.error("[streaks] consumer failed to start", err);
+        setKafkaReady(false);
+        process.exit(1);
+    }
 
     httpServer = app.listen(port, "::", () => {
         console.log(`Streaks Service listening on port ${port}`);

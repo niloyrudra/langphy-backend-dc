@@ -1,10 +1,11 @@
 import { kafka } from "./kafka.client.js";
-import { connectWithRetry } from "@langphy/shared";
+import { connectWithRetry, TOPICS } from "@langphy/shared";
 import {
     UserDeletedEventSchema,
     type UserDeletedEvent,
 } from "@langphy/shared";
 import { topicHandlerMap, type HandlerContext } from "./handler-registry.js";
+import { sendRaw } from "./producer.js";
 
 const serviceName = process.env.SERVICE_NAME || "vocab-arena-service";
 const consumerGroupId = `${serviceName}-group`;
@@ -17,11 +18,46 @@ export const consumer = kafka.consumer({
     retry: { retries: 5 },
 });
 
+const MAX_RETRIES = 3;
+const RETRY_BASE_DELAY_MS = 1000;
+
+/**
+ * Publish a poison message to the vocab-arena consumer DLQ so it can be
+ * inspected later without blocking the partition forever. Payload is
+ * intentionally redacted to avoid PII leakage in the DLQ topic.
+ */
+async function sendToDLQ(
+    topic: string,
+    partition: number,
+    message: { offset: string; key?: Buffer | null; value?: Buffer | null },
+    reason: string,
+    error?: Error,
+): Promise<void> {
+    try {
+        const dlqEvent = {
+            original_topic: topic,
+            original_partition: partition,
+            original_offset: message.offset,
+            reason,
+            error: error?.message,
+            has_payload: message.value !== null && message.value !== undefined,
+            payload_length: message.value?.toString().length ?? 0,
+            failed_at: new Date().toISOString(),
+        };
+        await sendRaw(TOPICS.VOCAB_ARENA_CONSUMER_DLQ, message.key?.toString() || "", dlqEvent);
+        console.error(
+            `[vocab-arena-consumer] DLQ ${reason} for ${topic}[${partition}@${message.offset}]`,
+        );
+    } catch (dlqErr) {
+        console.error(`[vocab-arena-consumer] DLQ send failed:`, dlqErr);
+    }
+}
+
 export const initConsumer = async () => {
     await connectWithRetry(consumer, serviceName);
 
     await consumer.subscribe({
-        topic: "user.deleted.v1",
+        topic: TOPICS.USER_DELETED,
         fromBeginning: false,
     });
 
@@ -36,7 +72,6 @@ export const initConsumer = async () => {
                 console.warn(
                     `[vocab-arena-consumer] empty message on ${topic}; skipping`,
                 );
-                // No data to process; safe to advance the offset.
                 await commit(topic, partition, offset);
                 return;
             }
@@ -47,12 +82,8 @@ export const initConsumer = async () => {
             try {
                 raw = JSON.parse(rawValue);
             } catch (parseErr) {
-                // Malformed JSON — log + skip. Re-delivery would never
-                // fix this.
-                console.error(
-                    `[vocab-arena-consumer] malformed JSON on ${topic}, dropping:`,
-                    parseErr,
-                );
+                // Malformed JSON — re-delivery would never fix this.
+                await sendToDLQ(topic, partition, message, "malformed_json", parseErr as Error);
                 await commit(topic, partition, offset);
                 return;
             }
@@ -66,32 +97,50 @@ export const initConsumer = async () => {
                 return;
             }
 
+            let event: unknown;
             try {
-                if (topic === "user.deleted.v1") {
-                    const event = UserDeletedEventSchema.parse(raw);
-                    await handler.handle(event, ctx);
+                if (topic === TOPICS.USER_DELETED) {
+                    const parsed = UserDeletedEventSchema.safeParse(raw);
+                    if (!parsed.success) {
+                        await sendToDLQ(topic, partition, message, "schema_parse_failed", parsed.error as Error);
+                        await commit(topic, partition, offset);
+                        return;
+                    }
+                    event = parsed.data;
                 } else {
                     console.warn(
                         `[vocab-arena-consumer] unhandled topic ${topic}; skipping`,
                     );
+                    await commit(topic, partition, offset);
+                    return;
                 }
-                // Successful handler → safe to commit.
+            } catch (parseErr) {
+                await sendToDLQ(topic, partition, message, "schema_parse_failed", parseErr as Error);
                 await commit(topic, partition, offset);
-            } catch (err) {
-                // Schema parse error or handler failure. DO NOT commit —
-                // let Kafka re-deliver. We still log the raw payload so
-                // a DLQ-style investigation is possible.
-                console.error(
-                    `[vocab-arena-consumer] handler failed for ${topic} at ${partition}:${offset}:`,
-                    err,
-                );
-                console.error(
-                    `[vocab-arena-consumer] raw message: ${rawValue}`,
-                );
-                // Re-throw so the consumer's retry/backoff kicks in for
-                // transient errors. Schema errors will keep failing —
-                // that's the cost of having no DLQ.
-                throw err;
+                return;
+            }
+
+            // Handler with bounded retries.
+            let attempt = 0;
+            while (true) {
+                try {
+                    await handler.handle(event as any, ctx);
+                    await commit(topic, partition, offset);
+                    return;
+                } catch (err) {
+                    attempt++;
+                    if (attempt >= MAX_RETRIES) {
+                        await sendToDLQ(topic, partition, message, "handler_failed", err as Error);
+                        await commit(topic, partition, offset);
+                        return;
+                    }
+                    const delay = RETRY_BASE_DELAY_MS * Math.pow(2, attempt - 1);
+                    console.warn(
+                        `[vocab-arena-consumer] handler failed (attempt ${attempt}/${MAX_RETRIES}), retrying in ${delay}ms:`,
+                        err,
+                    );
+                    await new Promise((r) => setTimeout(r, delay));
+                }
             }
         },
     });

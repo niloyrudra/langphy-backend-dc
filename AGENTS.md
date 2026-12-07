@@ -52,7 +52,7 @@ The Expo client talks **only** to a Caddy reverse proxy at well-known `/api/*` p
 | auth | 3000 | `langphy_auth` | Signup (OTP), signin, JWT issue, password reset, account delete. **Publishes** `user.registered.v1`, `user.deleted.v1`. Uses Neon as the DB host in prod. |
 | streaks | 3001 | `langphy_streaks` | Streak math. **Consumes** `session.completed`. |
 | progress | 3002 | `langphy_progress` | Lesson/word progress. **Consumes** `lesson.completed`. |
-| performance | 3003 | `langphy_performance` | Analytics. No Kafka. |
+| performance | 3003 | `langphy_performance` | Analytics. **Consumes** `session.completed.v1` / `user.deleted.v1`. |
 | profile | 3004 | `langphy_profiles` | User profile. **Consumes** `user.registered.v1` / `user.deleted.v1`. |
 | settings | 3005 | `langphy_settings` | App preferences. **Consumes** user events. |
 | notification | 4011 | `langphy_notification` | Push notifications + cron reminders. **Consumes** many topics. |
@@ -193,7 +193,7 @@ Python services use their own venv / Dockerfile; there is no monorepo Python too
 | `/api/writing/*` | writing | 4006 |
 | `/api/listening/*` | listening | 4007 |
 | `/api/nlp/*` | nlp-service | 8000 |
-| `/api/speech/*` | speech-api | 8001 (50MB body cap, 120s timeout) |
+| `/api/speech/*` | speech-api | 8001 (10MB body cap, 120s timeout) |
 
 The Caddy image bakes the Caddyfile in — **do not** mount it as a volume on Railway.
 

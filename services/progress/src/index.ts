@@ -7,7 +7,7 @@ import type { Server } from "http";
 import { ProgressRouter } from "./routes/progress.route.js";
 import { VocabularyRouter } from "./routes/vocabulary.route.js";
 import { errorHandler } from "./middlewares/error-handler.js";
-import { dbRouter } from "./routes/db-route.js";
+import { healthRouter, setKafkaReady } from "./routes/health-route.js";
 
 import { pgPool } from "./db/index.js";
 import { validateEnv } from "./config/env.js";
@@ -34,6 +34,7 @@ const app: Express = express();
 // 2. Middleware
 // ─────────────────────────────────────────────────────────────────────────
 app.use(helmet());
+app.set("trust proxy", 1);
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 
 const allowedOrigins: string[] = cfg.corsOrigin
@@ -46,7 +47,7 @@ const allowedOrigins: string[] = cfg.corsOrigin
               return false;
           }
       })
-    : ["https://play.google.com"];
+    : [];
 
 app.use(
     cors({
@@ -65,7 +66,7 @@ app.use(bodyParser.json({ limit: "1mb" }));
 // ─────────────────────────────────────────────────────────────────────────
 // 3. Routers
 // ─────────────────────────────────────────────────────────────────────────
-app.use(dbRouter);
+app.use(healthRouter);
 app.use(ProgressRouter);
 app.use(VocabularyRouter);
 
@@ -144,16 +145,16 @@ const start = async () => {
         process.exit(1);
     }
 
-    // Start the consumer AFTER the producer is ready. The consumer runs in
-    // the background — KafkaJS's `consumer.run` doesn't return until the
-    // loop is torn down, so we fire it and let the HTTP server come up
-    // immediately. connectWithRetry inside initConsumer handles Kafka
-    // connection races.
-    void initConsumer()
-        .then(() => console.log("[progress] consumer ready"))
-        .catch((err) => {
-            console.error("[progress] consumer failed to start", err);
-        });
+    // Start the consumer and wait for it to be ready BEFORE accepting HTTP traffic.
+    try {
+        await initConsumer();
+        setKafkaReady(true);
+        console.log("[progress] consumer ready");
+    } catch (err) {
+        console.error("[progress] consumer failed to start", err);
+        setKafkaReady(false);
+        process.exit(1);
+    }
 
     httpServer = app.listen(port, "::", () => {
         console.log(`Progress Service listening on port ${port}`);

@@ -41,7 +41,11 @@ async function sendToDLQ(topic: string, partition: number, message: any, reason:
             original_offset: message.offset,
             reason,
             error: error?.message,
-            payload: message.value?.toString(),
+            // Payload intentionally redacted — event payloads may contain PII
+            // (emails, progress data, etc.). DLQ topics are often less tightly
+            // access-controlled than input topics.
+            has_payload: message.value !== null && message.value !== undefined,
+            payload_length: message.value?.toString().length ?? 0,
             failed_at: new Date().toISOString(),
         };
         await producer.send({
@@ -159,4 +163,14 @@ export const initConsumer = async () => {
             }
         },
     });
+};
+
+export const stopConsumer = async (): Promise<void> => {
+    try {
+        await consumer.stop();
+        await consumer.disconnect();
+        console.log("Notification Kafka Consumer disconnected");
+    } catch (err) {
+        console.error("Notification Kafka Consumer disconnect failed:", err);
+    }
 };

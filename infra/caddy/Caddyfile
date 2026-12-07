@@ -118,7 +118,7 @@
 
     handle /api/speech/* {
         request_body {
-            max_size 50MB
+            max_size 10MB
         }
         reverse_proxy {$SPEECH_API_HOST}:{$SPEECH_API_PORT} {
             transport http {
@@ -249,7 +249,7 @@
 
 #     handle /api/speech/* {
 #         request_body {
-#             max_size 50MB
+        #             max_size 10MB
 #         }
 #         reverse_proxy http://speech-api.railway.internal:8001 {
 #             transport http {
@@ -372,7 +372,7 @@
 
 #     handle /api/speech/* {
 #         request_body {
-#             max_size 50MB
+        #             max_size 10MB
 #         }
 #         reverse_proxy speech-api.railway.internal:8001 {
 #             transport http {
@@ -481,9 +481,9 @@
 #     }
 
 #     handle /api/speech/* {
-#         # 50MB body for audio uploads
+#         # 10MB body for audio uploads
 #         request_body {
-#             max_size 50MB
+        #             max_size 10MB
 #         }
 #         reverse_proxy speech-api:8001 {
 #             transport http {
