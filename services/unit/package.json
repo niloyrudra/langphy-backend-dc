@@ -22,12 +22,13 @@
   "author": "Niloy Rudra",
   "license": "ISC",
   "type": "module",
- "dependencies": {
+  "dependencies": {
     "@langphy/shared": "file:../../shared",
     "cors": "^2.8.5",
     "express": "^5.2.1",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^9.10.2"
+    "mongoose": "^9.10.2",
+    "winston": "^3.17.0"
   },
   "devDependencies": {
     "@types/jsonwebtoken": "^9.0.10",

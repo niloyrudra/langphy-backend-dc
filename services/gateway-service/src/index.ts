@@ -3,6 +3,7 @@ import helmet from "helmet";
 import cors from "cors";
 import bodyParser from "body-parser";
 import type { Server } from "http";
+import { loggingMiddleware, setupLogging } from "@langphy/shared/logging";
 
 import { eventRouter } from "./routes/event.route.js";
 import { dbRouter } from "./routes/db-route.js";
@@ -11,6 +12,9 @@ import { errorHandler } from "./middlewares/error-handler.js";
 import { initProducer, shutdownProducer } from "./kafka/producer.js";
 import { pgPool } from "./db/index.js";
 import { validateEnv } from "./config/env.js";
+
+// Setup structured logging
+setupLogging({ serviceName: "gateway-service", level: process.env.LOG_LEVEL || "info" });
 
 // ─────────────────────────────────────────────────────────────────────────
 // 1. Validate env BEFORE we open any sockets. Bad config should fail fast.
@@ -30,6 +34,9 @@ const app: Express = express();
 // ─────────────────────────────────────────────────────────────────────────
 // 2. Middleware
 // ─────────────────────────────────────────────────────────────────────────
+// Structured logging middleware (must be first to capture all requests)
+app.use(loggingMiddleware);
+
 app.use(helmet());
 app.set("trust proxy", 1);
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));

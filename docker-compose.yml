@@ -215,11 +215,14 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       <<: [*pg, *kafka, *jwt]
       SERVICE_NAME: profile-service
       PG_DB: langphy_profile
       POSTGRES_DATABASE_URL: ${PROFILE_POSTGRES_DATABASE_URL:-}
+      REDIS_URL: redis://redis:6379
     command: sh -c "node dist/db/migrate.js && node dist/index.js"
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:3004/api/profile/db"]

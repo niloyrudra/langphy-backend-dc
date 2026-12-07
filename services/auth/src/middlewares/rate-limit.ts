@@ -1,10 +1,129 @@
-import rateLimit, { type ValueDeterminingMiddleware } from "express-rate-limit";
+import rateLimit, { type ValueDeterminingMiddleware, type Store } from "express-rate-limit";
 import { RedisStore, type RedisReply } from "rate-limit-redis";
 import type { Request, Response, RequestHandler } from "express";
 import { redis } from "../config/redis.js";
 
 /**
- * Per-endpoint rate limiters backed by Redis.
+ * In-memory fallback store for rate limiting when Redis is unavailable.
+ * Provides basic rate limiting without persistence across restarts.
+ */
+class MemoryStore implements Store {
+    private hits = new Map<string, { count: number; resetTime: number }>();
+
+    async increment(key: string): Promise<{ totalHits: number; resetTime: Date | undefined }> {
+        const now = Date.now();
+        const existing = this.hits.get(key);
+
+        if (existing && existing.resetTime > now) {
+            existing.count++;
+            return { totalHits: existing.count, resetTime: new Date(existing.resetTime) };
+        }
+
+        // New window
+        const resetTime = now + this.windowMs;
+        this.hits.set(key, { count: 1, resetTime });
+        return { totalHits: 1, resetTime: new Date(resetTime) };
+    }
+
+    async decrement(key: string): Promise<void> {
+        const existing = this.hits.get(key);
+        if (existing && existing.count > 0) {
+            existing.count--;
+        }
+    }
+
+    async resetKey(key: string): Promise<void> {
+        this.hits.delete(key);
+    }
+
+    constructor(private windowMs: number) {}
+
+    // Cleanup old entries periodically
+    cleanup(): void {
+        const now = Date.now();
+        for (const [key, value] of this.hits.entries()) {
+            if (value.resetTime <= now) {
+                this.hits.delete(key);
+            }
+        }
+    }
+}
+
+/**
+ * Wrapper store that tries Redis first, falls back to memory on failure.
+ */
+class FallbackStore implements Store {
+    private redisStore: RedisStore;
+    private memoryStore: MemoryStore;
+    private useMemory = false;
+    private lastRedisError = 0;
+    private readonly redisRetryInterval = 30000; // Try Redis again after 30s
+
+    constructor(
+        windowMs: number,
+        keyPrefix: string,
+        sendCommand: (...args: string[]) => Promise<RedisReply>
+    ) {
+        this.redisStore = new RedisStore({
+            sendCommand,
+            prefix: `rl:${keyPrefix}:`,
+        });
+        this.memoryStore = new MemoryStore(windowMs);
+    }
+
+    async increment(key: string): Promise<{ totalHits: number; resetTime: Date | undefined }> {
+        if (!this.useMemory) {
+            try {
+                return await this.redisStore.increment(key);
+            } catch (err) {
+                console.warn("[rate-limit] Redis unavailable, falling back to in-memory store:", err);
+                this.useMemory = true;
+                this.lastRedisError = Date.now();
+            }
+        }
+
+        // Try to recover Redis periodically
+        if (this.useMemory && Date.now() - this.lastRedisError > this.redisRetryInterval) {
+            try {
+                await this.redisStore.increment("health-check");
+                console.log("[rate-limit] Redis recovered, switching back");
+                this.useMemory = false;
+                return await this.redisStore.increment(key);
+            } catch {
+                this.lastRedisError = Date.now();
+            }
+        }
+
+        return this.memoryStore.increment(key);
+    }
+
+    async decrement(key: string): Promise<void> {
+        if (!this.useMemory) {
+            try {
+                return await this.redisStore.decrement(key);
+            } catch {
+                this.useMemory = true;
+                this.lastRedisError = Date.now();
+            }
+        }
+        return this.memoryStore.decrement(key);
+    }
+
+    async resetKey(key: string): Promise<void> {
+        if (!this.useMemory) {
+            try {
+                return await this.redisStore.resetKey(key);
+            } catch {
+                this.useMemory = true;
+                this.lastRedisError = Date.now();
+            }
+        }
+        return this.memoryStore.resetKey(key);
+    }
+}
+
+/**
+ * Per-endpoint rate limiters backed by Redis with in-memory fallback.
  *
  * `rate-limit-redis` (^4.2.0) + `ioredis` (^5.4.1) are already installed
  * dependencies. Redis-backed limits survive process restarts and are shared
@@ -17,9 +136,9 @@ import { redis } from "../config/redis.js";
  * `keyGenerator` falls back to `req.ip` — which respects Express's
  * `trust proxy` setting (Caddy is the single hop in front of us).
  *
- * Redis is a hard dependency of the auth service (see docker-compose
- * `depends_on`), so a Redis outage fails closed: rate-limit-redis throws
- * and the request errors rather than allowing unlimited attempts.
+ * If Redis is unavailable, falls back to in-memory store (per-process).
+ * This is a degraded mode — limits won't be shared across replicas but
+ * still provides protection.
  */
 
 const makeLimiter = (
@@ -27,17 +146,17 @@ const makeLimiter = (
     max: number,
     keyPrefix: string,
     message: string
-): RequestHandler =>
-    rateLimit({
+): RequestHandler => {
+    const fallbackStore = new FallbackStore(windowMs, keyPrefix, (...args: string[]) =>
+        redis.call(...(args as [string, ...string[]])) as unknown as Promise<RedisReply>
+    );
+
+    return rateLimit({
         windowMs,
         max,
         standardHeaders: true,
         legacyHeaders: false,
-        store: new RedisStore({
-            sendCommand: (...args: string[]) =>
-                redis.call(...(args as [string, ...string[]])) as unknown as Promise<RedisReply>,
-            prefix: `rl:${keyPrefix}:`,
-        }),
+        store: fallbackStore,
         keyGenerator: ((req: Request, _res: Response) => req.ip ?? "unknown") as unknown as ValueDeterminingMiddleware<string>,
         handler: (_req, res) => {
             res.status(429).json({
@@ -45,6 +164,7 @@ const makeLimiter = (
             });
         },
     }) as unknown as RequestHandler;
+};
 
 // 10 signin attempts per 15 min per IP. Generous enough that mistyped
 // passwords don't lock a user out, tight enough to slow credential stuffing.

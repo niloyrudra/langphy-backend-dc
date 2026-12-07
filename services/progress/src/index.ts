@@ -3,6 +3,7 @@ import helmet from "helmet";
 import cors from "cors";
 import bodyParser from "body-parser";
 import type { Server } from "http";
+import { loggingMiddleware, setupLogging } from "@langphy/shared/logging";
 
 import { ProgressRouter } from "./routes/progress.route.js";
 import { VocabularyRouter } from "./routes/vocabulary.route.js";
@@ -14,6 +15,9 @@ import { validateEnv } from "./config/env.js";
 
 import { initConsumer } from "./kafka/consumer.js";
 import { initProducer, shutdownProducer } from "./kafka/producer.js";
+
+// Setup structured logging
+setupLogging({ serviceName: "progress-service", level: process.env.LOG_LEVEL || "info" });
 
 // ─────────────────────────────────────────────────────────────────────────
 // 1. Validate env BEFORE we open any sockets. Bad config should fail fast.
@@ -33,6 +37,9 @@ const app: Express = express();
 // ─────────────────────────────────────────────────────────────────────────
 // 2. Middleware
 // ─────────────────────────────────────────────────────────────────────────
+// Structured logging middleware (must be first to capture all requests)
+app.use(loggingMiddleware);
+
 app.use(helmet());
 app.set("trust proxy", 1);
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));

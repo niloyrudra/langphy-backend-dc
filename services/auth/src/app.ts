@@ -1,6 +1,7 @@
 import express, { type Express } from "express";
 import helmet from "helmet";
 import cors from "cors";
+import { loggingMiddleware, setupLogging } from "@langphy/shared/logging";
 
 import { signInRouter } from "./routes/signin.js";
 import { signOutRouter } from "./routes/signout.js";
@@ -19,7 +20,13 @@ import { deleteAccountRouter } from "./routes/delete-account.js";
  * connecting to Kafka, or starting the outbox publisher.
  */
 export const createApp = (): Express => {
+    // Setup structured logging
+    setupLogging({ serviceName: "auth-service", level: process.env.LOG_LEVEL || "info" });
+
     const app: Express = express();
+
+    // ── Structured logging middleware (must be first to capture all requests) ────
+    app.use(loggingMiddleware);
 
     // ── Security / parsing middleware ─────────────────────────────────
     app.use(helmet());

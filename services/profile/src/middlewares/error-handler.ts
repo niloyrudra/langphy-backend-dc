@@ -12,5 +12,5 @@ export const errorHandler = (
     }
 
     console.error("[profile] unhandled error:", err);
-    res.status(400).json({ errors: [{ message: "Something went wrong!" }] });
+    res.status(500).json({ errors: [{ message: "Something went wrong!" }] });
 };

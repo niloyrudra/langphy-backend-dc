@@ -28,6 +28,7 @@ import helmet from "helmet";
 import cors from "cors";
 import mongoose, { Schema, model, type InferSchemaType, type Model, type SchemaDefinition, type ConnectOptions } from "mongoose";
 import { z } from "zod";
+import { loggingMiddleware, setupLogging } from "./logging.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Config
@@ -86,6 +87,10 @@ export interface ConnectMongoOptions {
     socketTimeoutMS?: number;
     /** Connection timeout in ms (default: 10000). */
     connectTimeoutMS?: number;
+    /** Max idle time for connections in ms (default: 30000). */
+    maxIdleTimeMS?: number;
+    /** Max time to wait for a connection from the pool in ms (default: 5000). */
+    waitQueueTimeoutMS?: number;
     /** Max retry attempts (default: 5). */
     maxRetries?: number;
     /** Base retry delay in ms (default: 1000). */
@@ -106,6 +111,8 @@ export async function connectMongo(opts: ConnectMongoOptions): Promise<void> {
     const minPoolSize = opts.minPoolSize ?? 2;
     const socketTimeoutMS = opts.socketTimeoutMS ?? 30000;
     const connectTimeoutMS = opts.connectTimeoutMS ?? 10000;
+    const maxIdleTimeMS = opts.maxIdleTimeMS ?? 30000;
+    const waitQueueTimeoutMS = opts.waitQueueTimeoutMS ?? 5000;
     const maxRetries = opts.maxRetries ?? 5;
     const retryBaseDelayMs = opts.retryBaseDelayMs ?? 1000;
 
@@ -115,6 +122,8 @@ export async function connectMongo(opts: ConnectMongoOptions): Promise<void> {
         socketTimeoutMS,
         connectTimeoutMS,
         serverSelectionTimeoutMS: connectTimeoutMS,
+        maxIdleTimeMS,
+        waitQueueTimeoutMS,
     };
 
     let attempt = 0;
@@ -260,8 +269,12 @@ export function createContentControllers(opts: ContentControllerOptions): Conten
             if (docs.length === 0) {
                 return res.status(404).json({ message: notFound });
             }
+
+            // Get total count for pagination (separate query for accuracy)
+            const totalCount = await model.countDocuments({});
+
             res.setHeader("X-Content-Version", String(config.version));
-            res.setHeader("X-Total-Count", String(docs.length)); // Note: only returns count of this page
+            res.setHeader("X-Total-Count", String(totalCount));
             res.status(200).json(docs);
         } catch (err) {
             if (err instanceof z.ZodError) {
@@ -358,6 +371,8 @@ export interface ErrorHandlerOptions {
     serviceLabel?: string;
 }
 
+import { createErrorResponse, createErrorDetail, ErrorCodes } from "./errors.js";
+
 /** Standard 500 JSON error handler. */
 export function createErrorHandler(opts: ErrorHandlerOptions = {}): (
     err: unknown,
@@ -368,7 +383,9 @@ export function createErrorHandler(opts: ErrorHandlerOptions = {}): (
     const label = opts.serviceLabel ?? "Content Service";
     return (err, _req, res, _next) => {
         console.error(`${label} error:`, err);
-        res.status(500).json({ error: "Internal server error!" });
+        res.status(500).json(
+            createErrorResponse(createErrorDetail("Internal server error!", undefined, ErrorCodes.INTERNAL_ERROR))
+        );
     };
 }
 
@@ -424,6 +441,12 @@ export async function bootstrapContentService(opts: BootstrapContentServiceOptio
     } = opts;
 
     const app: Application = express();
+
+    // Setup structured logging
+    setupLogging({ serviceName, level: process.env.LOG_LEVEL || "info" });
+
+    // Structured logging middleware (must be first to capture all requests)
+    app.use(loggingMiddleware);
 
     // Security headers
     app.use(helmet({

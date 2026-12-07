@@ -25,6 +25,33 @@
         format json
     }
 
+    # Global rate limiting: 100 req/s per IP, burst of 200
+    rate_limit {
+        zone global {
+            key {remote_host}
+            events 100
+            window 1s
+            burst 200
+        }
+        # Stricter limits for auth endpoints
+        /api/users/signup/* /api/users/signin {
+            zone auth {
+                key {remote_host}
+                events 10
+                window 1m
+            }
+        }
+        # Speech endpoints: larger burst for audio uploads
+        /api/speech/* {
+            zone speech {
+                key {remote_host}
+                events 20
+                window 1m
+                burst 10
+            }
+        }
+    }
+
     handle /health {
         respond "OK" 200
     }

@@ -3,6 +3,7 @@ import express, { type Express } from "express";
 import helmet from "helmet";
 import cors from "cors";
 import type { Server } from "http";
+import { loggingMiddleware, setupLogging } from "@langphy/shared/logging";
 
 import { ProfileRouter } from "./routes/profile.js";
 import { errorHandler } from "./middlewares/error-handler.js";
@@ -12,6 +13,10 @@ import { dbRouter } from "./routes/db-route.js";
 import { startProfileConsumers, stopProfileConsumers } from "./kafka/consumer.js";
 import { pgPool } from "./db/index.js";
 import { validateEnv } from "./config/env.js";
+import { closeRedis } from "./config/redis.js";
+
+// Setup structured logging
+setupLogging({ serviceName: "profile-service", level: process.env.LOG_LEVEL || "info" });
 
 // ─────────────────────────────────────────────────────────────────────────
 // 1. Validate env BEFORE we open any sockets. Bad config should fail fast.
@@ -30,6 +35,9 @@ const app: Express = express();
 // ─────────────────────────────────────────────────────────────────────────
 // 2. Middleware
 // ─────────────────────────────────────────────────────────────────────────
+// Structured logging middleware (must be first to capture all requests)
+app.use(loggingMiddleware);
+
 app.use(helmet());
 app.set("trust proxy", 1);
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
@@ -104,6 +112,11 @@ const gracefulShutdown = async (signal: string): Promise<void> => {
     // 3. Drain the Postgres pool last so all DB writes complete.
     await pgPool.end().catch((err) =>
         console.error("[shutdown] pgPool end failed:", err)
+    );
+
+    // 4. Close Redis connection
+    await closeRedis().catch((err) =>
+        console.error("[shutdown] redis close failed:", err)
     );
 
     console.log("[shutdown] done");

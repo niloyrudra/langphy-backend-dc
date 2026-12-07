@@ -104,13 +104,23 @@ export const initConsumer = async () => {
                 return;
             }
 
-            if (!raw.event_id || !raw.event_type) {
+            if (!raw.event_id || !raw.event_type || !raw.user_id) {
                 await sendToDLQ(topic, partition, message, "missing_envelope_fields");
                 await commitOffset(topic, partition, message.offset);
                 return;
             }
 
-            // Parse schema FIRST (before idempotency checks) — fixes WARNING #8
+            // Idempotency checks BEFORE schema parse — prevents infinite DLQ loop on parse failures
+            if (await EventIndexModel.exists(raw.event_id)) {
+                await commitOffset(topic, partition, message.offset);
+                return;
+            }
+            if (await DeletedUsersRepo.exists(raw.user_id)) {
+                await commitOffset(topic, partition, message.offset);
+                return;
+            }
+
+            // Parse schema AFTER idempotency checks
             let event: any;
             try {
                 event = parseEventByTopic(topic, raw);
@@ -127,16 +137,6 @@ export const initConsumer = async () => {
 
             const handler = topicHandlerMap[topic];
             if (!handler) {
-                await commitOffset(topic, partition, message.offset);
-                return;
-            }
-
-            // Idempotency checks AFTER schema parse
-            if (await EventIndexModel.exists(event.event_id)) {
-                await commitOffset(topic, partition, message.offset);
-                return;
-            }
-            if (await DeletedUsersRepo.exists(event.user_id)) {
                 await commitOffset(topic, partition, message.offset);
                 return;
             }

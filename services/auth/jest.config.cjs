@@ -21,6 +21,9 @@ module.exports = {
             },
         ],
     },
+    transformIgnorePatterns: [
+        "node_modules/(?!(uuid)/)",
+    ],
     moduleNameMapper: {
         "^(\\.{1,2}/.*)\\.js$": "$1",
         ["^@shared/(.*)$"]: path.join(SHARED_SRC, "$1"),
@@ -30,6 +33,9 @@ module.exports = {
         // the source TS — ts-jest will pick it up via the resolver.
         ["^@langphy/shared$"]: path.join(REPO_ROOT, "shared", "index.ts"),
         ["^@langphy/shared/(.*)$"]: path.join(SHARED_SRC, "$1.ts"),
+        // Force CommonJS builds for ESM-only packages in node_modules
+        "^uuid$": path.join(REPO_ROOT, "node_modules", "uuid", "dist", "index.js"),
+        "^winston$": path.join(REPO_ROOT, "node_modules", "winston", "dist", "winston.js"),
     },
     clearMocks: true,
     // Neon connection warm-up + bcrypt cost 12 hashing on every signup/signin

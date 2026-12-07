@@ -5,6 +5,7 @@ import { RequestValidationError } from "../errors/request-validation-errors.js";
 import { BadRequestError } from "../errors/bad-request-errors.js";
 import { DeletedUsersRepo } from "../repos/deleted-users.repo.js";
 import type { AuthRequest } from "../middlewares/require-auth.js";
+import { revokeAllUserTokens } from "../services/token-blacklist.js";
 
 /**
  * Account deletion endpoint.
@@ -41,6 +42,9 @@ export const deleteController = async (req: AuthRequest, res: Response) => {
 
     // One transaction. If any of the three writes fails, the user is unaffected.
     await DeletedUsersRepo.softDeleteWithOutbox(userId, envelope);
+
+    // Revoke all existing tokens for this user
+    await revokeAllUserTokens(userId);
 
     res.status(200).send({
         message: "Account Deletion is successful!",
