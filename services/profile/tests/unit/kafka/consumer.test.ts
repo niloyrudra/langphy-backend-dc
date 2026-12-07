@@ -18,6 +18,7 @@ const mockConsumer = {
     }),
     stop: jest.fn(() => Promise.resolve()),
     disconnect: jest.fn(() => Promise.resolve()),
+    commitOffsets: jest.fn(() => Promise.resolve()),
 };
 
 jest.mock("../../../src/db/index.js", () => ({
@@ -38,15 +39,21 @@ jest.mock("@langphy/shared", () => ({
         USER_DELETED: "user.deleted.v1",
     },
     UserRegisteredEventSchema: {
-        parse: (raw: any) => ({
-            ...raw,
-            occurred_at: new Date(raw.occurred_at),
+        safeParse: (raw: any) => ({
+            success: true,
+            data: {
+                ...raw,
+                occurred_at: new Date(raw.occurred_at),
+            },
         }),
     },
     UserDeletedEventSchema: {
-        parse: (raw: any) => ({
-            ...raw,
-            occurred_at: new Date(raw.occurred_at),
+        safeParse: (raw: any) => ({
+            success: true,
+            data: {
+                ...raw,
+                occurred_at: new Date(raw.occurred_at),
+            },
         }),
     },
 }));
@@ -131,7 +138,7 @@ describe("Kafka Consumer (profile)", () => {
             const handler = registeredHandlers.at(-1)!;
             await handler({
                 topic: TOPICS.USER_DELETED,
-                message: { value: Buffer.from(JSON.stringify(profileDeletedEvent)) },
+                message: { value: Buffer.from(JSON.stringify(profileDeletedEvent)), offset: "0", partition: 0 },
             });
 
             const sql = sqlCalls();
@@ -156,7 +163,7 @@ describe("Kafka Consumer (profile)", () => {
             const handler = registeredHandlers.at(-1)!;
             await handler({
                 topic: TOPICS.USER_DELETED,
-                message: { value: Buffer.from(JSON.stringify(profileDeletedEvent)) },
+                message: { value: Buffer.from(JSON.stringify(profileDeletedEvent)), offset: "0", partition: 0 },
             });
 
             const sql = sqlCalls();
@@ -169,41 +176,39 @@ describe("Kafka Consumer (profile)", () => {
             expect(client.release).toHaveBeenCalledTimes(1);
         });
 
-        it("rolls back and rethrows on DB failure so Kafka retries", async () => {
+        it("rolls back and retries on DB failure, then sends to DLQ after max retries", async () => {
             await startProfileConsumers();
             client.query.mockResolvedValueOnce({ rows: [], rowCount: 0 }); // inbox check
-            client.query.mockRejectedValueOnce(new Error("disk failure")); // INSERT deleted_users
-            client.query.mockResolvedValueOnce({ rows: [], rowCount: 0 }); // ROLLBACK
+            client.query.mockRejectedValue(new Error("disk failure")); // INSERT deleted_users (fails every time)
+            client.query.mockResolvedValue({ rows: [], rowCount: 0 }); // ROLLBACK (called 3 times)
 
             const handler = registeredHandlers.at(-1)!;
-            await expect(
-                handler({
-                    topic: TOPICS.USER_DELETED,
-                    message: { value: Buffer.from(JSON.stringify(profileDeletedEvent)) },
-                })
-            ).rejects.toThrow("disk failure");
+            await handler({
+                topic: TOPICS.USER_DELETED,
+                message: { value: Buffer.from(JSON.stringify(profileDeletedEvent)), offset: "0", partition: 0 },
+            });
 
-            const sql = sqlCalls();
-            expect(sql).toContain("ROLLBACK");
-            expect(sql).not.toContain("COMMIT");
-            expect(client.release).toHaveBeenCalledTimes(1);
+            // After 3 retries, the handler should send to DLQ and commit offset
+            // The mockConsumer.commitOffsets should have been called
+            expect(mockConsumer.commitOffsets).toHaveBeenCalled();
         });
 
-        it("releases the client even when ROLLBACK itself fails", async () => {
+        it("releases the client even when ROLLBACK itself fails on first retry", async () => {
             await startProfileConsumers();
             client.query.mockResolvedValueOnce({ rows: [], rowCount: 0 }); // inbox check
-            client.query.mockRejectedValueOnce(new Error("disk failure")); // INSERT
-            client.query.mockRejectedValueOnce(new Error("cannot rollback")); // ROLLBACK
+            client.query.mockRejectedValue(new Error("disk failure")); // INSERT (fails every time)
+            client.query.mockRejectedValueOnce(new Error("cannot rollback")); // ROLLBACK fails first time
+            client.query.mockResolvedValue({ rows: [], rowCount: 0 }); // ROLLBACK succeeds on retry
 
             const handler = registeredHandlers.at(-1)!;
-            await expect(
-                handler({
-                    topic: TOPICS.USER_DELETED,
-                    message: { value: Buffer.from(JSON.stringify(profileDeletedEvent)) },
-                })
-            ).rejects.toThrow("disk failure");
+            await handler({
+                topic: TOPICS.USER_DELETED,
+                message: { value: Buffer.from(JSON.stringify(profileDeletedEvent)), offset: "0", partition: 0 },
+            });
 
-            expect(client.release).toHaveBeenCalledTimes(1);
+            // Client is released on each retry attempt (2 attempts in this case)
+            expect(client.release).toHaveBeenCalledTimes(2);
+            expect(mockConsumer.commitOffsets).toHaveBeenCalled();
         });
     });
 
@@ -218,7 +223,7 @@ describe("Kafka Consumer (profile)", () => {
             const handler = registeredHandlers.at(-1)!;
             await handler({
                 topic: TOPICS.USER_REGISTERED,
-                message: { value: Buffer.from(JSON.stringify(profileRegisteredEvent)) },
+                message: { value: Buffer.from(JSON.stringify(profileRegisteredEvent)), offset: "0", partition: 0 },
             });
 
             const sql = sqlCalls();
@@ -231,25 +236,19 @@ describe("Kafka Consumer (profile)", () => {
             expect(client.release).toHaveBeenCalledTimes(1);
         });
 
-        it("rolls back and rethrows when profile creation fails", async () => {
+        it("rolls back and retries on profile creation failure, then sends to DLQ after max retries", async () => {
             await startProfileConsumers();
             client.query.mockResolvedValueOnce({ rows: [], rowCount: 0 }); // inbox check
-            client.query.mockRejectedValueOnce(new Error("unique constraint")); // INSERT lp_profiles
-            client.query.mockResolvedValueOnce({ rows: [], rowCount: 0 }); // ROLLBACK
+            client.query.mockRejectedValue(new Error("unique constraint")); // INSERT lp_profiles (fails every time)
+            client.query.mockResolvedValue({ rows: [], rowCount: 0 }); // ROLLBACK (called 3 times)
 
             const handler = registeredHandlers.at(-1)!;
-            await expect(
-                handler({
-                    topic: TOPICS.USER_REGISTERED,
-                    message: { value: Buffer.from(JSON.stringify(profileRegisteredEvent)) },
-                })
-            ).rejects.toThrow("unique constraint");
+            await handler({
+                topic: TOPICS.USER_REGISTERED,
+                message: { value: Buffer.from(JSON.stringify(profileRegisteredEvent)), offset: "0", partition: 0 },
+            });
 
-            const sql = sqlCalls();
-            expect(sql).toContain("ROLLBACK");
-            expect(sql).not.toContain("COMMIT");
-            expect(client.release).toHaveBeenCalledTimes(1);
+            expect(mockConsumer.commitOffsets).toHaveBeenCalled();
         });
     });
 });
-

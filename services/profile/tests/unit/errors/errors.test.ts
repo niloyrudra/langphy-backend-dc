@@ -106,9 +106,9 @@ describe("errorHandler middleware", () => {
         expect(next).not.toHaveBeenCalled();
     });
 
-    it("falls back to 400 for unknown errors", () => {
+    it("falls back to 500 for unknown errors", () => {
         errorHandler(new Error("boom"), {} as Request, res, next);
-        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.status).toHaveBeenCalledWith(500);
         expect(res.json).toHaveBeenCalledWith({
             errors: [{ message: "Something went wrong!" }],
         });
@@ -116,7 +116,7 @@ describe("errorHandler middleware", () => {
 
     it("handles Non-Error values without crashing", () => {
         errorHandler("string err" as any, {} as Request, res, next);
-        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.status).toHaveBeenCalledWith(500);
         expect(res.json).toHaveBeenCalledWith({
             errors: [{ message: "Something went wrong!" }],
         });

@@ -19,6 +19,7 @@ describe("validateEnv (profile service)", () => {
         process.env.JWT_PUBLIC_KEY = "a".repeat(64);
         process.env.KAFKA_BROKER = "localhost:9092";
         process.env.POSTGRES_DATABASE_URL = "postgresql://u:p@h/db";
+        process.env.REDIS_URL = "redis://localhost:6379";
     });
 
     afterAll(() => {
@@ -76,16 +77,18 @@ describe("validateEnv (profile service)", () => {
         delete process.env.PG_HOST;
         delete process.env.PG_USER;
         delete process.env.PG_DB;
+        delete process.env.REDIS_URL;
         try {
             validateEnv();
             throw new Error("should have thrown");
         } catch (err) {
             expect(err).toBeInstanceOf(EnvValidationError);
             const issues = (err as EnvValidationError).issues;
-            expect(issues).toHaveLength(3);
+            expect(issues).toHaveLength(4);
             expect(issues.some((i) => i.startsWith("JWT_PUBLIC_KEY"))).toBe(true);
             expect(issues.some((i) => i.startsWith("KAFKA_BROKER"))).toBe(true);
             expect(issues.some((i) => i.startsWith("Postgres"))).toBe(true);
+            expect(issues.some((i) => i.startsWith("REDIS_URL"))).toBe(true);
         }
     });
 

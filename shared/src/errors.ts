@@ -42,7 +42,7 @@ export function createZodErrorResponse(zodError: { issues: { path: (string | num
         errors: zodError.issues.map((issue) => ({
             message: issue.message,
             field: issue.path.join("."),
-            code: issue.code,
+            ...(issue.code && { code: issue.code }),
         })),
     };
 }
