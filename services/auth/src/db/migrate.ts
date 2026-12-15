@@ -25,6 +25,12 @@ export const runMigrations = async () => {
   const client = await pgPool.connect();
 
   try {
+    // Distributed advisory lock — prevents concurrent migration execution
+    // when multiple service replicas start simultaneously.
+    await client.query(
+      "SELECT pg_advisory_lock(hashtext('langphy_migrations')::bigint)"
+    );
+
     await client.query(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         filename TEXT PRIMARY KEY,
@@ -63,6 +69,11 @@ export const runMigrations = async () => {
       );
     }
   } finally {
+    await client
+      .query(
+        "SELECT pg_advisory_unlock(hashtext('langphy_migrations')::bigint)"
+      )
+      .catch(() => {});
     client.release();
   }
 };

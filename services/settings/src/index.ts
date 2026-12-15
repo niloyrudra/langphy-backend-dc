@@ -138,14 +138,15 @@ process.on("unhandledRejection", (reason) => {
 // 5. Boot
 // ─────────────────────────────────────────────────────────────────────────
 const start = async () => {
-    // Start the consumer in the background — connectWithRetry inside
-    // initSettingsConsumers handles Kafka connection races, and the HTTP
-    // server can come up immediately (health endpoint stays responsive).
-    void initSettingsConsumers()
-        .then(() => console.log("[settings] Kafka consumer ready"))
-        .catch((err) => {
-            console.error("[settings] Kafka consumer failed to start", err);
-        });
+    // Start the Kafka consumer and wait for it to be ready BEFORE accepting
+    // HTTP traffic. Prevents the healthcheck from passing while Kafka is down.
+    try {
+        await initSettingsConsumers();
+        console.log("[settings] Kafka consumer ready");
+    } catch (err) {
+        console.error("[settings] Kafka consumer failed to start, shutting down:", err);
+        process.exit(1);
+    }
 
     httpServer = app.listen(port, "::", () => {
         console.log(`Settings Service listening on port ${port}`);

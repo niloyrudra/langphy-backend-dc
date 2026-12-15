@@ -55,7 +55,8 @@ router.post(
     deregisterDeviceToken
 );
 
-// Hard-delete a token by value (internal/admin use — no auth scope check)
+// Hard-delete a token by value — scoped to the authenticated user so a user
+// can only delete their own device tokens.
 router.post(
     "/api/notification/devices/delete",
     requireAuth,

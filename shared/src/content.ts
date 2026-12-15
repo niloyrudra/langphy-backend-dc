@@ -29,6 +29,67 @@ import cors from "cors";
 import mongoose, { Schema, model, type InferSchemaType, type Model, type SchemaDefinition, type ConnectOptions } from "mongoose";
 import { z } from "zod";
 import { loggingMiddleware, setupLogging } from "./logging.js";
+import { Redis } from "ioredis";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Content response cache (Redis-backed, graceful degradation)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const contentCacheTtlSeconds = Number.parseInt(
+    process.env.CONTENT_CACHE_TTL_SECONDS ?? "300",
+    10
+);
+
+let contentRedis: Redis | null = null;
+
+async function getContentRedis(): Promise<Redis | null> {
+    if (contentRedis) return contentRedis;
+    const uri = process.env.CONTENT_CACHE_REDIS_URL ?? process.env.REDIS_URL;
+    if (!uri) return null;
+    try {
+        contentRedis = new Redis(uri, {
+            lazyConnect: true,
+            maxRetriesPerRequest: 1,
+            connectTimeout: 2000,
+        });
+        await contentRedis.connect();
+        return contentRedis;
+    } catch {
+        contentRedis = null;
+        return null;
+    }
+}
+
+function cacheKey(resource: string, path: string, query: Record<string, string>): string {
+    const qs = Object.entries(query)
+        .filter(([, v]) => v !== undefined && v !== "")
+        .map(([k, v]) => `${k}=${v}`)
+        .sort()
+        .join("&");
+    return `content:${resource}:${path}?${qs}`;
+}
+
+async function cacheGet<T>(key: string): Promise<T | null> {
+    const redis = await getContentRedis();
+    if (!redis) return null;
+    try {
+        const raw = await redis.get(key);
+        if (!raw) return null;
+        return JSON.parse(raw) as T;
+    } catch {
+        return null;
+    }
+}
+
+async function cacheSet(key: string, value: unknown, ttl: number): Promise<void> {
+    const redis = await getContentRedis();
+    if (!redis) return;
+    try {
+        await redis.set(key, JSON.stringify(value), "EX", ttl);
+    } catch {
+        // Cache write failure is non-fatal — continue without caching.
+    }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Config
@@ -262,6 +323,23 @@ export function createContentControllers(opts: ContentControllerOptions): Conten
         try {
             const { limit, offset } = parsePaginationQuery(req);
 
+            // Check cache first — key includes validated pagination params so
+            // different pages are cached separately.
+            const cacheKeyName = cacheKey(
+                resource,
+                req.path,
+                { limit: String(limit), offset: String(offset) }
+            );
+            const cached = await cacheGet<{
+                docs: unknown[];
+                totalCount: number;
+            }>(cacheKeyName);
+            if (cached) {
+                res.setHeader("X-Content-Version", String(config.version));
+                res.setHeader("X-Total-Count", String(cached.totalCount));
+                return res.status(200).json(cached.docs);
+            }
+
             let query = model.find({}).skip(offset).limit(limit);
             if (sort) query = query.sort(sort);
             const docs = await query.lean();
@@ -270,8 +348,20 @@ export function createContentControllers(opts: ContentControllerOptions): Conten
                 return res.status(404).json({ message: notFound });
             }
 
-            // Get total count for pagination (separate query for accuracy)
-            const totalCount = await model.countDocuments({});
+            // Total count for pagination. When we return fewer docs than the
+            // requested limit, we are on the last page and can compute the
+            // total exactly without a separate countDocuments query — saving
+            // a round-trip to Mongo on the common case (clients paginating
+            // to the end of a collection).
+            let totalCount: number;
+            if (docs.length < limit) {
+                totalCount = offset + docs.length;
+            } else {
+                totalCount = await model.countDocuments({});
+            }
+
+            // Populate cache (non-fatal if it fails — degraded to uncached).
+            await cacheSet(cacheKeyName, { docs, totalCount }, contentCacheTtlSeconds);
 
             res.setHeader("X-Content-Version", String(config.version));
             res.setHeader("X-Total-Count", String(totalCount));
@@ -288,6 +378,7 @@ export function createContentControllers(opts: ContentControllerOptions): Conten
     const getByKey: RequestHandler = async (req, res) => {
         const keys = paramKeys ?? ["id"];
         const filter: Record<string, unknown> = {};
+        const paramValues: Record<string, string> = {};
         for (const key of keys) {
             const raw = req.params[key];
             // Express types can widen params to string | string[]; a named
@@ -296,6 +387,7 @@ export function createContentControllers(opts: ContentControllerOptions): Conten
             if (!value) {
                 return res.status(400).json({ message: `${invalidParam} (${key})` });
             }
+            paramValues[key] = value;
             // The "id" route param maps to the document _id field.
             const field = key === "id" ? "_id" : key;
             // ObjectId-backed _id: reject non-ObjectId values up front so
@@ -305,12 +397,23 @@ export function createContentControllers(opts: ContentControllerOptions): Conten
             }
             filter[field] = value;
         }
+
+        // Check cache first.
+        const cacheKeyName = cacheKey(resource, req.path, paramValues);
+        const cached = await cacheGet<unknown>(cacheKeyName);
+        if (cached !== null) {
+            res.setHeader("X-Content-Version", String(config.version));
+            return res.status(200).json(cached);
+        }
+
         try {
             if (single) {
                 const doc = await model.findOne(filter).lean();
                 if (!doc) {
                     return res.status(404).json({ message: notFound });
                 }
+                // Populate cache (non-fatal if it fails).
+                await cacheSet(cacheKeyName, doc, contentCacheTtlSeconds);
                 res.setHeader("X-Content-Version", String(config.version));
                 return res.status(200).json(doc);
             }
@@ -321,6 +424,8 @@ export function createContentControllers(opts: ContentControllerOptions): Conten
             if (docs.length === 0) {
                 return res.status(404).json({ message: notFound });
             }
+            // Populate cache (non-fatal if it fails).
+            await cacheSet(cacheKeyName, docs, contentCacheTtlSeconds);
             res.setHeader("X-Content-Version", String(config.version));
             res.status(200).json(docs);
         } catch (err) {

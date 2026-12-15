@@ -1,7 +1,6 @@
 import { Router } from "express";
 import { pgPool } from "../db/index.js";
 import { redis } from "../config/redis.js";
-import { kafka } from "../kafka/kafka.client.js";
 
 const router = Router();
 
@@ -22,17 +21,6 @@ router.get("/api/users/db", async (req, res) => {
         checks.redis = { status: "healthy" };
     } catch (err) {
         checks.redis = { status: "unhealthy", error: String(err) };
-    }
-
-    // Check Kafka (just verify broker connectivity)
-    try {
-        const admin = kafka.admin();
-        await admin.connect();
-        await admin.listTopics();
-        await admin.disconnect();
-        checks.kafka = { status: "healthy" };
-    } catch (err) {
-        checks.kafka = { status: "unhealthy", error: String(err) };
     }
 
     const allHealthy = Object.values(checks).every((c) => c.status === "healthy");

@@ -55,8 +55,19 @@ export const createKafkaClient = (serviceName?: string): Kafka => {
           }
         : {};
 
+    const placeholderCredsSupplied =
+        username.length > 0 && password.length > 0 && !hasRealCredentials;
+
     if (hasRealCredentials) {
         console.log(`[${name}] Kafka: SASL/SSL enabled (user "${username}")`);
+    } else if (placeholderCredsSupplied) {
+        // Operator supplied KAFKA_SASL_* values but they match known
+        // placeholders (dummy, change-me, etc.). Falling back to plaintext
+        // keeps the service available, but this is a misconfiguration that
+        // must be fixed — traffic will NOT be encrypted or authenticated.
+        console.error(
+            `[${name}] Kafka: ⚠️  KAFKA_SASL_USERNAME/PASSWORD are set to placeholder values — SASL/SSL DISABLED, connecting PLAINTEXT to ${broker}. Set real credentials or unset both vars.`
+        );
     } else {
         console.log(`[${name}] Kafka: connecting PLAINTEXT to ${broker}`);
     }

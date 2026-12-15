@@ -32,7 +32,10 @@ function getResendClient(): Resend {
 const FROM_EMAIL = process.env.FROM_EMAIL || "onboarding@resend.dev";
 
 export const sendOtpEmail = async (email: string, otp: string): Promise<void> => {
-    console.log(`Sending OTP email to ${email} with code ${otp}`);
+    // OTP code deliberately excluded from logs — container stdout is retained
+    // longer than the code's TTL and may be accessible to more personnel than
+    // the database.
+    console.log(`Sending OTP email to ${email}`);
     const result: any = await getResendClient().emails.send({
         from: FROM_EMAIL,
         to: email,

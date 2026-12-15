@@ -46,7 +46,8 @@ async function sendToDLQ(
     }
 }
 
-let running = false;
+let started = false;
+let startupPromise: Promise<void> | null = null;
 
 /**
  * Starts the profile event consumers.
@@ -61,18 +62,27 @@ let running = false;
  * Handler failures are retried up to MAX_RETRIES times with exponential
  * backoff. Persistent failures go to the DLQ and the offset is committed
  * so the partition is not blocked forever.
+ *
+ * Concurrent callers are deduplicated: only one startup proceeds; others
+ * await the same promise. Prevents duplicate consumer loops on the same
+ * groupId.
  */
 export const startProfileConsumers = async () => {
-    await connectWithRetry(consumer, serviceName);
+    if (started) return;
+    if (startupPromise) return startupPromise;
 
-    await consumer.subscribe({ topic: TOPICS.USER_REGISTERED });
-    await consumer.subscribe({ topic: TOPICS.USER_DELETED });
+    startupPromise = (async () => {
+        try {
+            await connectWithRetry(consumer, serviceName);
 
-    console.log(`[${serviceName}] Kafka consumer subscribed`);
+            await consumer.subscribe({ topic: TOPICS.USER_REGISTERED });
+            await consumer.subscribe({ topic: TOPICS.USER_DELETED });
 
-    running = true;
+            console.log(`[${serviceName}] Kafka consumer subscribed`);
 
-    await consumer.run({
+            started = true;
+
+            await consumer.run({
         eachMessage: async ({ topic, partition, message }) => {
             if (!message?.value) return;
 
@@ -249,6 +259,10 @@ export const startProfileConsumers = async () => {
             }
         },
     });
+        } finally {
+            startupPromise = null;
+        }
+    })();
 };
 
 /**
@@ -256,8 +270,8 @@ export const startProfileConsumers = async () => {
  * no-op if the consumer never started.
  */
 export const stopProfileConsumers = async (): Promise<void> => {
-    if (!running) return;
-    running = false;
+    if (!started) return;
+    started = false;
     try {
         await consumer.stop();
         await consumer.disconnect();

@@ -62,20 +62,22 @@ export const deregisterDeviceToken = async (req: AuthRequest, res: Response) => 
     }
 };
 
-// ── Hard delete (internal) ────────────────────────────────────────────────────
+// ── Hard delete (user-scoped) ──────────────────────────────────────────────────
 
 /**
- * Delete a token by value alone — used internally when Expo/FCM reports
- * a token as DeviceNotRegistered, and for account deletion cleanup.
- * Not scoped to the calling user's ID because it's also called from
- * server-side cleanup flows where no auth context is available.
+ * Delete a device token by value, scoped to the authenticated user.
+ *
+ * Used when Expo/FCM reports a token as DeviceNotRegistered. Scoped to
+ * req.user.id so a user cannot delete another user's token by guessing its
+ * value. Returns 200 whether or not the token existed — idempotent.
  */
 export const deleteDeviceToken = async (req: AuthRequest, res: Response) => {
     try {
+        const userId = req.user?.id;
         const { token } = req.body;
-        if (!token) throw new BadRequestError("token is required");
+        if (!userId || !token) throw new BadRequestError("Missing required param(s)!");
 
-        await DeviceTokenModel.deleteToken(token);
+        await DeviceTokenModel.deleteTokenForUser(userId, token);
         res.status(200).json({ message: "Device token deleted." });
     } catch (error) {
         console.error("[deleteDeviceToken] error:", error);

@@ -115,19 +115,25 @@ services:
       redis:
         condition: service_healthy
     environment:
-      <<: [*pg, *kafka, *jwt]
+      <<: [*pg, *kafka]
       SERVICE_NAME: auth-service
       PG_DB: langphy_auth
       POSTGRES_DATABASE_URL: ${AUTH_POSTGRES_DATABASE_URL:-}
       RESEND_API_KEY: ${RESEND_API_KEY}
       FROM_EMAIL: ${FROM_EMAIL:-}
-      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost}
+      CORS_ORIGIN: ${CORS_ORIGIN}
       GOOGLE_WEB_CLIENT_ID: ${GOOGLE_WEB_CLIENT_ID}
       GOOGLE_ANDROID_CLIENT_ID: ${GOOGLE_ANDROID_CLIENT_ID}
       GOOGLE_IOS_CLIENT_ID: ${GOOGLE_IOS_CLIENT_ID}
       FACEBOOK_APP_ID: ${FACEBOOK_APP_ID}
       FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET}
       REDIS_URL: redis://redis:6379
+      # JWT_PRIVATE_KEY is mounted as a file secret (not env var) to avoid
+      # exposure via docker inspect / process listings. The auth service reads
+      # it from JWT_PRIVATE_KEY_FILE at boot.
+      JWT_PRIVATE_KEY_FILE: /run/secrets/jwt_private_key
+    secrets:
+      - jwt_private_key
     command: sh -c "node dist/db/migrate.js && node dist/index.js"
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/api/users/db"]
@@ -494,7 +500,7 @@ services:
       WHISPER_MODEL_SIZE: small
       WHISPER_DEVICE: cpu
       WHISPER_COMPUTE_TYPE: int8
-      WHISPER_NUM_WORKERS: "1"
+      WHISPER_NUM_WORKERS: "2"
       HF_HOME: /root/.cache/huggingface
       # RS256 public key for verifying tokens issued by auth service
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY}
@@ -533,7 +539,7 @@ services:
       WHISPER_MODEL_SIZE: small
       WHISPER_DEVICE: cpu
       WHISPER_COMPUTE_TYPE: int8
-      WHISPER_NUM_WORKERS: "1"
+      WHISPER_NUM_WORKERS: "2"
       HF_HOME: /root/.cache/huggingface
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
     volumes:
@@ -634,6 +640,16 @@ volumes:
 networks:
   langphy:
     driver: bridge
+
+# ── Secrets ──
+# JWT_PRIVATE_KEY is provided as a Docker secret so it never appears in
+# environment variables (visible via docker inspect / process listings).
+# Create the secret before deploying:
+#   echo -n "$JWT_PRIVATE_KEY" | docker secret create jwt_private_key -
+# On Railway, mount the private key file and reference it via JWT_PRIVATE_KEY_FILE.
+secrets:
+  jwt_private_key:
+    file: ./secrets/jwt_private_key
 
 
 
@@ -927,7 +943,7 @@ networks:
 #       WHISPER_MODEL_SIZE: small
 #       WHISPER_DEVICE: cpu
 #       WHISPER_COMPUTE_TYPE: int8
-#       WHISPER_NUM_WORKERS: "1"
+#       WHISPER_NUM_WORKERS: "2"
 #       HF_HOME: /root/.cache/huggingface
 #       HF_TOKEN: ${HF_TOKEN}
 #     volumes:
@@ -950,7 +966,7 @@ networks:
 #       WHISPER_MODEL_SIZE: small
 #       WHISPER_DEVICE: cpu
 #       WHISPER_COMPUTE_TYPE: int8
-#       WHISPER_NUM_WORKERS: "1"
+#       WHISPER_NUM_WORKERS: "2"
 #       HF_HOME: /root/.cache/huggingface
 #       HF_TOKEN: ${HF_TOKEN}
 #     volumes:

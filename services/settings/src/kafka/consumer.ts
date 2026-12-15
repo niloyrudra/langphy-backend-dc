@@ -29,16 +29,28 @@ export const consumer = kafka.consumer({
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1000;
 
-// ─── DLQ helper (lazy producer) ───
+// ─── DLQ helper (module-scoped producer, disconnected on shutdown) ───
 let dlqProducer: ReturnType<ReturnType<typeof createKafkaClient>["producer"]> | null = null;
 
-async function getDlqProducer() {
+async function ensureDlqProducer() {
     if (!dlqProducer) {
         const kafka = createKafkaClient("settings-dlq");
         dlqProducer = kafka.producer();
         await dlqProducer.connect();
     }
     return dlqProducer;
+}
+
+export async function stopDlqProducer(): Promise<void> {
+    if (!dlqProducer) return;
+    try {
+        await dlqProducer.disconnect();
+        console.log("[settings-consumer] DLQ producer disconnected");
+    } catch (err) {
+        console.error("[settings-consumer] DLQ producer disconnect failed:", err);
+    } finally {
+        dlqProducer = null;
+    }
 }
 
 async function sendToDlq(
@@ -49,7 +61,7 @@ async function sendToDlq(
     error?: Error,
 ): Promise<void> {
     try {
-        const producer = await getDlqProducer();
+        const producer = await ensureDlqProducer();
         const dlqEvent = {
             original_topic: topic,
             original_partition: partition,
@@ -415,4 +427,5 @@ export const stopSettingsConsumers = async () => {
     } catch (err) {
         console.error("Kafka Settings Consumer disconnect failed:", err);
     }
+    await stopDlqProducer();
 };

@@ -10,7 +10,8 @@
     "./events/*": "./dist/events/*.js",
     "./kafka": "./dist/kafka/client.js",
     "./content": "./dist/content.js",
-    "./logging": "./dist/logging.js"
+    "./logging": "./dist/logging.js",
+    "./circuit-breaker": "./dist/circuit-breaker.js"
   },
   "scripts": {
     "build": "tsup"
@@ -31,6 +32,7 @@
     "cors": "^2.8.5",
     "express": "^5.2.1",
     "helmet": "^8.0.0",
+    "ioredis": "^5.4.1",
     "mongoose": "^9.10.2",
     "jsonwebtoken": "^9.0.3",
     "winston": "^3.17.0",

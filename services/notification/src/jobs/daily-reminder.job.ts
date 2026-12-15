@@ -6,6 +6,33 @@ import { randomUUID } from "crypto";
 
 let reminderTask: ScheduledTask | null = null;
 
+// Distributed Postgres advisory lock to prevent overlapping reminder job runs
+// across multiple notification service replicas. Advisory locks are session-scoped
+// and auto-released when the session ends (crashed replica = lock released).
+// Lock ID is a stable hash of a fixed string.
+const REMINDER_LOCK_ID = 648723; // hashtext('langphy_reminder_job_lock')::int4 stable value
+
+async function acquireReminderLock(): Promise<boolean> {
+    try {
+        const { rows } = await pgPool.query(
+            "SELECT pg_try_advisory_lock($1) AS acquired",
+            [REMINDER_LOCK_ID]
+        );
+        return rows[0]?.acquired === true;
+    } catch {
+        // DB unavailable — fail open (allow the job to run).
+        return true;
+    }
+}
+
+async function releaseReminderLock(): Promise<void> {
+    try {
+        await pgPool.query("SELECT pg_advisory_unlock($1)", [REMINDER_LOCK_ID]);
+    } catch {
+        // Lock auto-releases when session ends; nothing to do.
+    }
+}
+
 /**
  * Runs every hour to check for users who should receive reminders.
  * 
@@ -20,83 +47,108 @@ let reminderTask: ScheduledTask | null = null;
 export const startDailyReminderJob = () => {
     // Run at the top of every hour
     reminderTask = schedule("0 * * * *", async () => {
-        console.log("Running hourly reminder job...");
+        // Distributed lock: only one replica runs the reminder job at a time.
+        const hasLock = await acquireReminderLock();
+        if (!hasLock) {
+            console.log("Hourly reminder job skipped — another replica holds the lock.");
+            return;
+        }
 
         try {
+            console.log("Running hourly reminder job...");
+
             // Get current UTC time
             const nowUtc = new Date();
             
-            // Query users with their timezone info and activity data
-            const { rows } = await pgPool.query(`
-                SELECT 
-                    u.id as user_id,
-                    COALESCE(st.user_timezone, s.timezone, 'UTC') as timezone,
-                    uda.last_activity_date,
-                    COALESCE(urc.count, 0) as reminder_count,
-                    urc.last_reminder_at,
-                    su.updated_at as streak_updated_at
-                FROM lp_users u
-                LEFT JOIN lp_streaks st ON u.id = st.user_id
-                LEFT JOIN lp_settings s ON u.id = s.user_id
-                LEFT JOIN lp_user_daily_activity uda ON u.id = uda.user_id
-                LEFT JOIN lp_user_reminder_counts urc ON 
-                    u.id = urc.user_id AND 
-                    urc.reminder_date = CURRENT_DATE
-                WHERE 
-                    -- Only process users who exist in users table (should always be true)
-                    u.id IS NOT NULL
-            `);
-
+            // Batch pagination so the hourly job never loads the whole users
+            // table into memory. Each batch is processed before fetching the
+            // next, keeping the Postgres connection pool and memory usage bounded.
+            const BATCH_SIZE = 500;
+            let offset = 0;
             let remindersSent = 0;
 
-            for (const userRow of rows) {
-                try {
-                    // Check if it's evening in user's timezone (18:00-22:00 local time)
-                    const isEvening = isInEveningHours(nowUtc, userRow.timezone);
-                    
-                    // Check if user is inactive today
-                    const isInactive = !userRow.last_activity_date || 
-                                      userRow.last_activity_date < new Date().toISOString().split('T')[0];
-                    
-                    // Check if under daily limit
-                    const underLimit = userRow.reminder_count < 3;
-                    
-                    // Check if streak hasn't been updated today (or no streak record)
-                    const streakNotUpdatedToday = !userRow.streak_updated_at ||
-                                                  new Date(userRow.streak_updated_at).toISOString().split('T')[0] < 
-                                                  new Date().toISOString().split('T')[0];
+            let hasMore = true;
+            while (hasMore) {
+                const { rows } = await pgPool.query(`
+                    SELECT 
+                        u.id as user_id,
+                        COALESCE(st.user_timezone, s.timezone, 'UTC') as timezone,
+                        uda.last_activity_date,
+                        COALESCE(urc.count, 0) as reminder_count,
+                        urc.last_reminder_at,
+                        su.updated_at as streak_updated_at
+                    FROM lp_users u
+                    LEFT JOIN lp_streaks st ON u.id = st.user_id
+                    LEFT JOIN lp_settings s ON u.id = s.user_id
+                    LEFT JOIN lp_user_daily_activity uda ON u.id = uda.user_id
+                    LEFT JOIN lp_user_reminder_counts urc ON 
+                        u.id = urc.user_id AND 
+                        urc.reminder_date = CURRENT_DATE
+                    WHERE u.id IS NOT NULL
+                    ORDER BY u.id
+                    LIMIT $1 OFFSET $2
+                `, [BATCH_SIZE, offset]);
 
-                    // Send reminder if all conditions are met
-                    if (isEvening && isInactive && underLimit && streakNotUpdatedToday) {
-                        const notification: Notification = {
-                            id: randomUUID(),
-                            user_id: userRow.user_id,
-                            type: "reminder.triggered",
-                            title: "��������������⏰ Time to Practice!",
-                            body: "Don't break your streak — complete a lesson now!",
-                            read: false,
-                            created_at: new Date().toISOString(),
-                            data: {},
-                        };
-
-                        await emitReminderTriggered(notification);
-                        
-                        // Update reminder count
-                        await updateReminderCount(pgPool, userRow.user_id);
-                        
-                        remindersSent++;
-                        console.log(`Reminder sent to user ${userRow.user_id} (timezone: ${userRow.timezone})`);
-                    }
-                } catch (userErr) {
-                    console.error(`Error processing user ${userRow.user_id}:`, userErr);
-                    // Continue processing other users
+                const batchCount = rows.length;
+                if (batchCount === 0) {
+                    hasMore = false;
+                    continue;
                 }
+
+                for (const userRow of rows) {
+                    try {
+                        // Check if it's evening in user's timezone (18:00-22:00 local time)
+                        const isEvening = isInEveningHours(nowUtc, userRow.timezone);
+                        
+                        // Check if user is inactive today
+                        const isInactive = !userRow.last_activity_date || 
+                                          userRow.last_activity_date < new Date().toISOString().split('T')[0];
+                        
+                        // Check if under daily limit
+                        const underLimit = userRow.reminder_count < 3;
+                        
+                        // Check if streak hasn't been updated today (or no streak record)
+                        const streakNotUpdatedToday = !userRow.streak_updated_at ||
+                                                      new Date(userRow.streak_updated_at).toISOString().split('T')[0] < 
+                                                      new Date().toISOString().split('T')[0];
+
+                        // Send reminder if all conditions are met
+                        if (isEvening && isInactive && underLimit && streakNotUpdatedToday) {
+                            const notification: Notification = {
+                                id: randomUUID(),
+                                user_id: userRow.user_id,
+                                type: "reminder.triggered",
+                                title: "Time to Practice!",
+                                body: "Don't break your streak — complete a lesson now!",
+                                read: false,
+                                created_at: new Date().toISOString(),
+                                data: {},
+                            };
+
+                            await emitReminderTriggered(notification);
+                            
+                            // Update reminder count
+                            await updateReminderCount(pgPool, userRow.user_id);
+                            
+                            remindersSent++;
+                            console.log(`Reminder sent to user ${userRow.user_id} (timezone: ${userRow.timezone})`);
+                        }
+                    } catch (userErr) {
+                        console.error(`Error processing user ${userRow.user_id}:`, userErr);
+                        // Continue processing other users
+                    }
+                }
+
+                offset += batchCount;
             }
 
             console.log(`Reminder job completed. Sent ${remindersSent} reminders.`);
         } catch (err) {
             console.error("Hourly reminder job error:", err);
+        } finally {
+            await releaseReminderLock();
         }
+    
     });
 };
 

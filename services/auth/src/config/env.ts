@@ -25,9 +25,25 @@ export class EnvValidationError extends Error {
 export function validateEnv(env: NodeJS.ProcessEnv = process.env): ValidatedEnv {
     const issues: string[] = [];
 
-    const jwtPrivateKey = env.JWT_PRIVATE_KEY?.trim();
+    // Support JWT_PRIVATE_KEY_FILE (Docker secret / mounted file) as an
+    // alternative to the JWT_PRIVATE_KEY env var. The private signing key
+    // must never be exposed via environment variables (visible in docker
+    // inspect / process listings).
+    let jwtPrivateKey = env.JWT_PRIVATE_KEY?.trim();
+    if (!jwtPrivateKey && env.JWT_PRIVATE_KEY_FILE) {
+        try {
+            jwtPrivateKey = require("fs")
+                .readFileSync(env.JWT_PRIVATE_KEY_FILE, "utf8")
+                .trim();
+        } catch {
+            // File unreadable — fall through to validation error below.
+        }
+    }
     if (!jwtPrivateKey) {
-        issues.push("JWT_PRIVATE_KEY is not set (auth service must sign tokens)");
+        issues.push(
+            "JWT_PRIVATE_KEY is not set (auth service must sign tokens). " +
+                "Set JWT_PRIVATE_KEY or JWT_PRIVATE_KEY_FILE (mounted secret)."
+        );
     }
 
     const jwtPublicKey = env.JWT_PUBLIC_KEY?.trim();

@@ -59,6 +59,8 @@ export const createApp = (): Express => {
                     callback(new Error("Not allowed by CORS"));
                 }
             },
+            // Cache preflight responses for 24h to reduce OPTIONS round-trips.
+            maxAge: 86400,
         })
     );
 

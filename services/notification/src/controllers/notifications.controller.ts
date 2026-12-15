@@ -3,6 +3,7 @@ import { validationResult } from "express-validator";
 import { RequestValidationError } from "../errors/request-validation-errors.js";
 import { NotificationModel } from "../models/notification.model.js";
 import type { AuthRequest } from "../middlewares/require-auth.js";
+import { BadRequestError } from "../errors/bad-request-errors.js";
 
 export interface Notification {
     id: string;
@@ -49,16 +50,18 @@ export const getNotification = async (req: AuthRequest, res: Response, next: Nex
     }
 }
 
-export const getNotificationByUserAndType = async (req: Request, res: Response, next: NextFunction) => {
+export const getNotificationByUserAndType = async (req: AuthRequest, res: Response, next: NextFunction) => {
     const errors = validationResult(req);
     if( !errors.isEmpty() ) throw new RequestValidationError(errors.array());
     try {
-        const {userId, type} = req.params;
+        const userId = req.user?.id;
+        const { type } = req.params;
         if( !userId || !type ) return res.status(400).json({message: "Required data is missing"});
 
-        const notifications = await NotificationModel.getByUserIdAndType( userId as string, type as string );
+        // Ownership enforcement: a user can only fetch their own notifications.
+        const notifications = await NotificationModel.getByUserIdAndType( userId, type as string );
         return res.status(200).json({
-            message: `Fetched notifications based on userId: ${userId} and type: ${type}`,
+            message: `Fetched notifications for userId: ${userId} and type: ${type}`,
             notifications
         });
     }
