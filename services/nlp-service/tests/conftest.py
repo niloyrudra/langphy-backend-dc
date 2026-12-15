@@ -11,6 +11,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 
 # Set test environment variables before importing app modules
 os.environ.setdefault("JWT_KEY", "test-secret-key-for-testing-only")
+os.environ.setdefault("JWT_PUBLIC_KEY", "test-secret-key-for-testing-only")
+os.environ.setdefault("JWT_ALGORITHM", "HS256")
 
 
 @pytest.fixture

@@ -5,6 +5,19 @@ const mockPgPool = mockPool();
 
 jest.mock("../../../src/db/index.js", () => ({ pgPool: mockPgPool }));
 
+// Mock Redis so signin lockout tracking doesn't try to connect to a real Redis
+jest.mock("../../../src/config/redis.js", () => ({
+    redis: {
+        get: jest.fn(() => Promise.resolve(null)),
+        incr: jest.fn(() => Promise.resolve(1)),
+        expire: jest.fn(() => Promise.resolve()),
+        set: jest.fn(() => Promise.resolve("OK")),
+        del: jest.fn(() => Promise.resolve(1)),
+        quit: jest.fn(() => Promise.resolve()),
+    },
+    closeRedis: jest.fn(() => Promise.resolve()),
+}));
+
 import { UserModel } from "../../../src/models/user.model.js";
 import { DeletedUsersRepo } from "../../../src/repos/deleted-users.repo.js";
 import { Password } from "../../../src/services/password.js";

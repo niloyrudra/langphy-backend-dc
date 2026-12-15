@@ -67,11 +67,11 @@ let startupPromise: Promise<void> | null = null;
  * await the same promise. Prevents duplicate consumer loops on the same
  * groupId.
  */
-export const startProfileConsumers = async () => {
-    if (started) return;
+export const startProfileConsumers = async (): Promise<void> => {
+    if (started) return undefined;
     if (startupPromise) return startupPromise;
 
-    startupPromise = (async () => {
+    return (startupPromise = (async () => {
         try {
             await connectWithRetry(consumer, serviceName);
 
@@ -262,7 +262,7 @@ export const startProfileConsumers = async () => {
         } finally {
             startupPromise = null;
         }
-    })();
+    })());
 };
 
 /**
@@ -272,6 +272,7 @@ export const startProfileConsumers = async () => {
 export const stopProfileConsumers = async (): Promise<void> => {
     if (!started) return;
     started = false;
+    startupPromise = null;
     try {
         await consumer.stop();
         await consumer.disconnect();

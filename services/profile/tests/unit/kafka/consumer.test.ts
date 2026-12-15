@@ -67,7 +67,11 @@ import { TOPICS } from "@langphy/shared";
 describe("Kafka Consumer (profile)", () => {
     let client: ReturnType<typeof mockClient>;
 
-    beforeEach(() => {
+    beforeEach(async () => {
+        // Reset the consumer's internal `started` flag so each test gets a
+        // fresh startProfileConsumers() call that actually registers handlers.
+        await stopProfileConsumers();
+
         client = mockClient();
         (mockPgPool.query as any).mockReset();
         (mockPgPool.connect as any).mockReset();
