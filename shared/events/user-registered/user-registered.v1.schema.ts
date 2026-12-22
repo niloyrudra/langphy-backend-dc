@@ -5,7 +5,7 @@ export const UserRegisteredEventSchema = BaseEventSchema.extend({
   event_type: z.literal("user.registered.v1"),
   event_version: z.literal(1),
   payload: z.object({
-    email: z.email(), // z.string().email()
+    email: z.string().email(),
     provider: z.enum(["email", "google", "facebook", "apple"]),
     /**
      * Optional IANA timezone string (e.g. "Europe/Berlin") provided by the
