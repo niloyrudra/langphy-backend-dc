@@ -9,7 +9,7 @@
     "./events": "./dist/events/index.js",
     "./events/*": "./dist/events/*.js",
     "./kafka": "./dist/kafka/client.js",
-    "./content": "./dist/content.js",
+    "./content": "./dist/src/content.js",
     "./logging": "./dist/src/logging.js",
     "./circuit-breaker": "./dist/src/circuit-breaker.js"
   },
