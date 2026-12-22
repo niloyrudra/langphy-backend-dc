@@ -14,6 +14,7 @@ import { EventIndexModel } from "../models/eventIndex.model.js";
 import { ProgressRepo } from "../repos/progress.repo.js";
 import { DeletedUsersRepo } from "../repos/deleted-users.repo.js";
 import { publishProgressUpdated, sendRaw } from "./producer.js";
+import type { ProgressEventIndexInput } from "../models/eventIndex.model.js";
 
 const serviceName = process.env.SERVICE_NAME! ? process.env.SERVICE_NAME : 'progress-service';
 const consumerGroupId = serviceName + '-group';
@@ -198,7 +199,7 @@ const handleLessonCompleted = async ( event: LessonCompletedEvent ) => {
         // Tombstone — deleted users must not be resurrected by late events.
         if ( await DeletedUsersRepo.exists( event.user_id, client ) ) {
             await EventIndexModel.markProcessed(
-                { ...event, occurred_at: new Date().toISOString() },
+                { ...event, occurred_at: new Date().toISOString() } as ProgressEventIndexInput,
                 client
             );
             await client.query("COMMIT");
@@ -211,7 +212,7 @@ const handleLessonCompleted = async ( event: LessonCompletedEvent ) => {
                 category_id: event.payload.category_id,
                 unit_id: event.payload.unit_id,
                 user_id: event.user_id,
-                content_type: event.payload.session_type, // "quiz" | "practice" | "reading" | "writing" | "speaking" | "listening"
+                content_type: event.payload.session_type as string,
                 content_id: event.payload.lesson_id,
                 session_key: event.payload.session_key,
                 lesson_order: event.payload.lesson_order,
@@ -225,7 +226,7 @@ const handleLessonCompleted = async ( event: LessonCompletedEvent ) => {
 
         // Mark processed — same tx as the write.
         await EventIndexModel.markProcessed(
-            { ...event, occurred_at: new Date().toISOString() },
+            { ...event, occurred_at: new Date().toISOString() } as ProgressEventIndexInput,
             client
         );
 
@@ -276,7 +277,7 @@ const handleUserDeleted = async ( event: UserDeletedEvent ) => {
         await ProgressRepo.deleteProgress( event.user_id, client );
 
         await EventIndexModel.markProcessed(
-            { ...event, occurred_at: new Date().toISOString() },
+            { ...event, occurred_at: new Date().toISOString() } as ProgressEventIndexInput,
             client
         );
 

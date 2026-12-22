@@ -27,7 +27,7 @@
     "@langphy/shared": "file:../../shared",
     "body-parser": "^1.20.3",
     "cors": "^2.8.5",
-    "express": "^5.2.1",
+    "express": "^4.17.21",
     "express-validator": "^7.3.1",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",

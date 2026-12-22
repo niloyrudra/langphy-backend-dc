@@ -229,7 +229,7 @@ const handleSessionCompletedEvent = async ( event: SessionCompletedEvent ) => {
         await handleSessionCompleted({
             user_id: event.user_id,
             unit_id: event.payload.unit_id,
-            session_type: event.payload.session_type,
+            session_type: event.payload.session_type as string,
             session_key: event.payload.session_key,
             score: event.payload.score ?? 0,
             attempts: event.payload.attempts ?? 0,

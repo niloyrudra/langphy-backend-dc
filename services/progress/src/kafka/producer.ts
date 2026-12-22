@@ -82,7 +82,7 @@ export const publishEvent = async ( event: BaseEvent ): Promise<void> => {
  * @return void
  * 
  */
-export const send = async ( event: {user_id: string} ) => {
+export const send = async ( event: ProgressUpdatedEvent ) => {
     if( !producer ) throw new Error(  "Progress - Kafka producer not initialized");
     if( await DeletedUsersRepo.exists( event.user_id ) ) return;
 

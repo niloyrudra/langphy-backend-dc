@@ -15,3 +15,7 @@ https://github.com/explosion/spacy-models/releases/download/de_core_news_sm-3.7.
 
 # ── Observability ───────────────────────────────────────────────────────────────
 python-json-logger      # structured JSON logging
+
+# ── Uvicorn production servers ─────────────────────────────────────────────────
+uvloop                  # Fast event loop (used by Dockerfile CMD --loop uvloop)
+httptools               # Fast HTTP parser (used by Dockerfile CMD --http httptools)

@@ -16,6 +16,8 @@ type ProgressEventIndexInput = {
     payload: unknown;
 };
 
+export type { ProgressEventIndexInput };
+
 export class EventIndexModel {
     /**
      * @param client optional transactional client. Errors PROPAGATE so the

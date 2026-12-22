@@ -274,7 +274,7 @@ const handleSettingsUpdated = async ( event: SettingsUpdatedEvent ) => {
         const settings = await SettingsModel.updateSettings(
             event.user_id,
             {
-                theme: event.payload.theme ?? "light",
+                theme: (event.payload.theme as string) ?? "light",
                 sound_effect: event.payload.sound_effect,
                 speaking_service: event.payload.speaking_service,
                 reading_service: event.payload.reading_service,
@@ -282,7 +282,7 @@ const handleSettingsUpdated = async ( event: SettingsUpdatedEvent ) => {
                 practice_service: event.payload.practice_service,
                 quiz_service: event.payload.quiz_service,
                 notifications: event.payload.notifications,
-                language: event.payload.language ?? "en",
+                language: (event.payload.language as string) ?? "en",
             },
             client
         );

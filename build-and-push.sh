@@ -11,6 +11,12 @@ REPO_ROOT=$(pwd)
 
 echo "🔨 Building from: $REPO_ROOT"
 
+# ── 0. Build shared first (all TS services import @langphy/shared) ───────────
+echo ""
+echo "▶ Building @langphy/shared..."
+npm run build -w shared
+echo "✅ shared built"
+
 # ── PostgreSQL services ────────────────────────────────────────────────────
 PG_SERVICES=(auth streaks progress performance profile settings notification gateway-service vocab-arena)
 
