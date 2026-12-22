@@ -147,7 +147,7 @@
         request_body {
             max_size 10MB
         }
-        reverse_proxy {$SPEECH_API_HOST}:{$SPEECH_API_PORT} {
+        reverse_proxy {$SPEECH_HOST}:{$SPEECH_PORT} {
             transport http {
                 read_timeout 120s
                 write_timeout 120s
