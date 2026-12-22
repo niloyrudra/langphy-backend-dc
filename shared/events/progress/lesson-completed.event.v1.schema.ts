@@ -6,11 +6,11 @@ import { BaseEventSchema } from "../base-event.schema.js";
  * Emitted whenever a user lessons in learning
  */
 export const LessonCompletedEventSchema = BaseEventSchema.extend({
-    event_id: z.uuid(),
+    event_id: z.string().uuid(),
     event_type: z.literal( "lesson.completed.v1" ),
     event_version: z.literal(1),
     occurred_at: z.string().datetime(),
-    user_id: z.uuid(),
+    user_id: z.string().uuid(),
     payload: z.object({
         category_id: z.string(), // z.uuid(),
         unit_id: z.string(), // z.uuid(),

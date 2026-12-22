@@ -5,7 +5,7 @@ export const VocabSessionCompletedEventSchema = BaseEventSchema.extend({
     event_type: z.literal("vocabulary.session.completed.v1"),
     event_version: z.literal(1),
     payload: z.object({
-        session_id: z.uuid(),
+        session_id: z.string().uuid(),
         mode: z.enum(["flashcard", "typing", "audio", "mixed"]),
         words_total: z.number().int().positive(),
         words_correct: z.number().int().nonnegative(),

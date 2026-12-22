@@ -5,11 +5,11 @@ import { z } from "zod";
  * Emitted whenever a user's settings changes
  */
 export const SettingsUpdatedEventSchema = z.object({
-  event_id: z.uuid(),
+  event_id: z.string().uuid(),
   event_type: z.literal("settings.updated.v1"),
   event_version: z.literal(1),
   occurred_at: z.coerce.date(), // z.string().datetime(),
-  user_id: z.uuid(),
+  user_id: z.string().uuid(),
   payload: z.object({
     sound_effect: z.boolean(),
     theme: z.enum([

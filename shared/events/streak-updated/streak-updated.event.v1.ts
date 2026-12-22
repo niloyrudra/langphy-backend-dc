@@ -5,11 +5,11 @@ import { z } from "zod";
  * Emitted whenever a user's streak changes
  */
 export const StreakUpdatedEventSchema = z.object({
-  event_id: z.uuid(),
+  event_id: z.string().uuid(),
   event_type: z.literal("streak.updated.v1"),
   event_version: z.literal(1),
   occurred_at: z.coerce.date(),
-  user_id: z.uuid(),
+  user_id: z.string().uuid(),
   payload: z.object({
     current_streak: z.number().int().nonnegative(),
     longest_streak: z.number().int().nonnegative(),
