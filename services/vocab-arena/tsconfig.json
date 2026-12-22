@@ -20,7 +20,7 @@
 
     "paths": {
       "@langphy/shared": ["../../shared/dist/index.d.ts"],
-      "@langphy/shared/*": ["../../shared/dist/*"]
+      "@langphy/shared/*": ["../../shared/dist/src/*"]
     }
   },
 
