@@ -7,4 +7,5 @@ await bootstrapContentService({
     serviceName: "Listening",
     mongoLabel: "Listening",
     defaultPort: 4007,
+    cors: { allowedOrigins: process.env.CORS_ORIGIN ?? "", credentials: false },
 });

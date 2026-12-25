@@ -7,4 +7,5 @@ await bootstrapContentService({
     serviceName: "Quiz",
     mongoLabel: "Quiz",
     defaultPort: 4003,
+    cors: { allowedOrigins: process.env.CORS_ORIGIN ?? "", credentials: false },
 });
