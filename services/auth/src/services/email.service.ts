@@ -61,3 +61,31 @@ export const sendOtpEmail = async (email: string, otp: string): Promise<void> =>
         console.error("[email] Resend rejected OTP send:", result.error);
     }
 };
+
+export const sendResetPasswordEmail = async (
+    email: string,
+    resetToken: string
+): Promise<void> => {
+    // Reset token deliberately excluded from logs — container stdout is retained
+    // longer than the token's TTL and may be accessible to more personnel than
+    // the database.
+    console.log(`Sending password reset email to ${email}`);
+    const result: any = await getResendClient().emails.send({
+        from: FROM_EMAIL,
+        to: email,
+        subject: "Reset your Langphy password",
+        html: `
+            <div style="font-family: sans-serif; max-width: 400px; margin: 0 auto;">
+                <h2>Reset your password</h2>
+                <p>Use this code to reset your Langphy password:</p>
+                <h1 style="letter-spacing: 8px; font-size: 40px; color: #1B7CF5;">${resetToken}</h1>
+                <p style="color: #666;">This code expires in 1 hour.</p>
+                <p style="color: #666;">If you didn't request this, ignore this email.</p>
+            </div>
+        `,
+    });
+
+    if (result?.error) {
+        console.error("[email] Resend rejected reset password send:", result.error);
+    }
+};

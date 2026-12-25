@@ -1,9 +1,10 @@
 import { Router } from "express";
 import { body } from "express-validator";
-import { validateAuth } from "../middlewares/validate-auth.js";
 import { resetPasswordController } from "../controllers/reset-password.controller.js";
+import { validateAuth } from "../middlewares/validate-auth.js";
 import { requireAuth } from "../middlewares/require-auth.js";
 import { resetPwLimiter } from "../middlewares/rate-limit.js";
+import { asyncHandler } from "../middlewares/async-handler.js";
 
 const router = Router();
 
@@ -18,7 +19,7 @@ router.put(
             .withMessage("Password must be between 8 and 72 characters"),
     ],
     validateAuth,
-    resetPasswordController
+    asyncHandler(resetPasswordController)
 );
 
 export { router as resetPasswordByEmailRouter };

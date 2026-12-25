@@ -3,6 +3,7 @@ import { body } from "express-validator";
 import { socialAuthController } from "../controllers/social-auth.controller.js";
 import { validateAuth } from "../middlewares/validate-auth.js";
 import { socialAuthLimiter } from "../middlewares/rate-limit.js";
+import { asyncHandler } from "../middlewares/async-handler.js";
 
 const router = Router();
 
@@ -24,7 +25,7 @@ router.post(
         body("profile.picture").optional({ nullable: true }).isURL().isLength({ max: 2048 }),
     ],
     validateAuth,
-    socialAuthController
+    asyncHandler(socialAuthController)
 );
 
 export { router as socialAuthRouter };

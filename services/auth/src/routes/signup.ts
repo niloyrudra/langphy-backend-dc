@@ -9,6 +9,7 @@ import {
     signupOtpLimiter,
     verifyOtpLimiter,
 } from "../middlewares/rate-limit.js";
+import { asyncHandler } from "../middlewares/async-handler.js";
 
 const router = Router();
 
@@ -23,7 +24,7 @@ router.post(
             .withMessage("Password must be between 8 and 72 characters"),
     ],
     validateAuth,
-    requestOtpController
+    asyncHandler(requestOtpController)
 );
 
 router.post(
@@ -49,7 +50,7 @@ router.post(
             .withMessage("Timezone must be an IANA string up to 64 chars"),
     ],
     validateAuth,
-    verifyOtpController
+    asyncHandler(verifyOtpController)
 );
 
 export { router as signUpRouter };

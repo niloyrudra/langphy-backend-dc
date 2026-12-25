@@ -21,6 +21,7 @@ jest.mock("../../../src/config/redis.js", () => ({
 import { UserModel } from "../../../src/models/user.model.js";
 import { DeletedUsersRepo } from "../../../src/repos/deleted-users.repo.js";
 import { Password } from "../../../src/services/password.js";
+import { RefreshTokenModel } from "../../../src/models/refresh-token.model.js";
 import { signinController } from "../../../src/controllers/signin.controller.js";
 
 describe("signinController", () => {
@@ -37,6 +38,11 @@ describe("signinController", () => {
     beforeEach(() => {
         mockPgPool.query.mockReset();
         jest.restoreAllMocks();
+        jest.spyOn(RefreshTokenModel, "create").mockResolvedValue({
+            token: "mock-refresh-token",
+            tokenHash: "mock-hash",
+            expiresAt: new Date(),
+        } as any);
     });
 
     const makeRes = () => {

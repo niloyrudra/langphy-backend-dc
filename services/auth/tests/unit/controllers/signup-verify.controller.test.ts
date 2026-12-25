@@ -9,6 +9,7 @@ jest.mock("../../../src/db/index.js", () => ({ pgPool: mockPgPool }));
 import { OtpModel } from "../../../src/models/otp.model.js";
 import { UserModel } from "../../../src/models/user.model.js";
 import { OutboxRepo } from "../../../src/repos/outbox.repo.js";
+import { RefreshTokenModel } from "../../../src/models/refresh-token.model.js";
 import { verifyOtpController } from "../../../src/controllers/signup.controller.js";
 
 describe("verifyOtpController — transactional integrity (C2)", () => {
@@ -29,6 +30,11 @@ describe("verifyOtpController — transactional integrity (C2)", () => {
         jest.restoreAllMocks();
         client.query.mockResolvedValue({ rows: [], rowCount: 0 });
         mockPgPool.connect.mockResolvedValue(asPoolClient(client));
+        jest.spyOn(RefreshTokenModel, "create").mockResolvedValue({
+            token: "mock-refresh-token",
+            tokenHash: "mock-hash",
+            expiresAt: new Date(),
+        } as any);
     });
 
     const makeRes = () => ({

@@ -99,14 +99,21 @@ describe("Auth API (integration)", () => {
         return { status: res.status, body, headers: res.headers };
     };
 
-const db = {
+    const db = {
         query: (sql: string, params: unknown[] = []) => pgPool.query(sql, params),
         truncateAll: async () => {
-            await pgPool.query("TRUNCATE lp_users, otp_verifications, outbox_events, deleted_users");
+            await pgPool.query("TRUNCATE lp_users, otp_verifications, password_reset_tokens, outbox_events, deleted_users, lp_refresh_tokens CASCADE");
         },
         count: async (table: string, where = "TRUE", params: unknown[] = []) => {
             const r = await pgPool.query(
                 `SELECT COUNT(*)::int AS n FROM ${table} WHERE ${where}`,
+                params
+            );
+            return Number(r.rows[0].n);
+        },
+        countResetTokens: async (where = "TRUE", params: unknown[] = []) => {
+            const r = await pgPool.query(
+                `SELECT COUNT(*)::int AS n FROM password_reset_tokens WHERE ${where}`,
                 params
             );
             return Number(r.rows[0].n);
@@ -544,6 +551,174 @@ const db = {
             const r = await call("PUT", "/api/users/profile/reset-password", {
                 body: { password: "123" },
                 token: tokenFor(user),
+            });
+            expect(r.status).toBe(400);
+            expect(r.body.errors.some((e: any) => e.field === "password")).toBe(true);
+        });
+    });
+
+// ── POST /api/users/forgot-password ──────────────────────────────────────
+    describe("POST /api/users/forgot-password", () => {
+        it("returns 200 and creates a reset token row for a registered email", async () => {
+            const email = `fp-${crypto.randomUUID()}@test.local`;
+            await seedUser(email, "password123");
+
+            const r = await call("POST", "/api/users/forgot-password", {
+                body: { email },
+                ip: uniqueIp(),
+            });
+            expect(r.status).toBe(200);
+            expect(r.body.message).toContain("reset code");
+
+            expect(await db.countResetTokens("email = $1", [email])).toBe(1);
+            const row = await pgPool.query(
+                `SELECT used, expires_at FROM password_reset_tokens WHERE email = $1`,
+                [email]
+            );
+            expect(row.rows[0].used).toBe(false);
+            expect(new Date(row.rows[0].expires_at).getTime()).toBeGreaterThan(Date.now());
+        });
+
+        it("returns 200 and creates NO reset token row for an unknown email (anti-enumeration)", async () => {
+            const email = `fp-unknown-${crypto.randomUUID()}@test.local`;
+            const r = await call("POST", "/api/users/forgot-password", {
+                body: { email },
+                ip: uniqueIp(),
+            });
+            expect(r.status).toBe(200);
+            expect(r.body.message).toContain("reset code");
+            expect(await db.countResetTokens("email = $1", [email])).toBe(0);
+        });
+
+        it("rejects an invalid email with a 400 field error", async () => {
+            const r = await call("POST", "/api/users/forgot-password", {
+                body: { email: "not-an-email" },
+                ip: uniqueIp(),
+            });
+            expect(r.status).toBe(400);
+            expect(r.body.errors.some((e: any) => e.field === "email")).toBe(true);
+        });
+    });
+
+// ── POST /api/users/profile/reset-password ───────────────────────────────
+    describe("POST /api/users/profile/reset-password", () => {
+        const RESET_TOKEN = "reset-token-abcdef1234567890";
+
+        beforeEach(async () => {
+            // Hash a known token so we can use its plaintext in tests.
+            const tokenHash = await Password.toHash(RESET_TOKEN);
+            await pgPool.query(
+                `DELETE FROM password_reset_tokens WHERE email = $1`,
+                []
+            );
+        });
+
+        it("resets the password when the token is valid and unexpired", async () => {
+            const email = `rpw-${crypto.randomUUID()}@test.local`;
+            const user = await seedUser(email, "old-password");
+
+            const tokenHash = await Password.toHash(RESET_TOKEN);
+            await pgPool.query(
+                `INSERT INTO password_reset_tokens (email, token_hash, expires_at, used)
+                 VALUES ($1, $2, now() + interval '1 hour', false)`,
+                [email, tokenHash]
+            );
+
+            const r = await call("POST", "/api/users/profile/reset-password", {
+                body: { email, token: RESET_TOKEN, password: "brand-new-password" },
+                ip: uniqueIp(),
+            });
+            expect(r.status).toBe(200);
+            expect(r.body.message).toBe("Password reset successfully!");
+
+            // Token marked used.
+            expect(await db.countResetTokens("email = $1 AND used = true", [email])).toBe(1);
+
+            // Old password no longer works, new password does.
+            const oldSignin = await call("POST", "/api/users/signin", {
+                body: { email, password: "old-password" },
+                ip: uniqueIp(),
+            });
+            expect(oldSignin.status).toBe(400);
+
+            const newSignin = await call("POST", "/api/users/signin", {
+                body: { email, password: "brand-new-password" },
+                ip: uniqueIp(),
+            });
+            expect(newSignin.status).toBe(200);
+        });
+
+        it("returns a generic error when the token is wrong", async () => {
+            const email = `rpw2-${crypto.randomUUID()}@test.local`;
+            await seedUser(email, "password123");
+
+            const tokenHash = await Password.toHash(RESET_TOKEN);
+            await pgPool.query(
+                `INSERT INTO password_reset_tokens (email, token_hash, expires_at, used)
+                 VALUES ($1, $2, now() + interval '1 hour', false)`,
+                [email, tokenHash]
+            );
+
+            const r = await call("POST", "/api/users/profile/reset-password", {
+                body: { email, token: "wrong-token", password: "brand-new-password" },
+                ip: uniqueIp(),
+            });
+            expect(r.status).toBe(400);
+            expect(r.body.errors[0].message).toBe("Invalid or expired reset token.");
+
+            // Password must NOT be changed.
+            const signin = await call("POST", "/api/users/signin", {
+                body: { email, password: "brand-new-password" },
+                ip: uniqueIp(),
+            });
+            expect(signin.status).toBe(400);
+        });
+
+        it("returns a generic error when the token is expired", async () => {
+            const email = `rpw3-${crypto.randomUUID()}@test.local`;
+            await seedUser(email, "password123");
+
+            const tokenHash = await Password.toHash(RESET_TOKEN);
+            await pgPool.query(
+                `INSERT INTO password_reset_tokens (email, token_hash, expires_at, used)
+                 VALUES ($1, $2, now() - interval '1 hour', false)`,
+                [email, tokenHash]
+            );
+
+            const r = await call("POST", "/api/users/profile/reset-password", {
+                body: { email, token: RESET_TOKEN, password: "brand-new-password" },
+                ip: uniqueIp(),
+            });
+            expect(r.status).toBe(400);
+            expect(r.body.errors[0].message).toBe("Invalid or expired reset token.");
+        });
+
+        it("returns a generic error when the email has no reset token", async () => {
+            const email = `rpw4-${crypto.randomUUID()}@test.local`;
+            await seedUser(email, "password123");
+
+            const r = await call("POST", "/api/users/profile/reset-password", {
+                body: { email, token: RESET_TOKEN, password: "brand-new-password" },
+                ip: uniqueIp(),
+            });
+            expect(r.status).toBe(400);
+            expect(r.body.errors[0].message).toBe("Invalid or expired reset token.");
+        });
+
+        it("rejects a short password with a 400 field error", async () => {
+            const email = `rpw5-${crypto.randomUUID()}@test.local`;
+            await seedUser(email, "password123");
+
+            const tokenHash = await Password.toHash(RESET_TOKEN);
+            await pgPool.query(
+                `INSERT INTO password_reset_tokens (email, token_hash, expires_at, used)
+                 VALUES ($1, $2, now() + interval '1 hour', false)`,
+                [email, tokenHash]
+            );
+
+            const r = await call("POST", "/api/users/profile/reset-password", {
+                body: { email, token: RESET_TOKEN, password: "123" },
+                ip: uniqueIp(),
             });
             expect(r.status).toBe(400);
             expect(r.body.errors.some((e: any) => e.field === "password")).toBe(true);

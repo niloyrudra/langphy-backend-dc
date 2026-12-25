@@ -1,10 +1,11 @@
 import { Router } from "express";
 import { pgPool } from "../db/index.js";
 import { redis } from "../config/redis.js";
+import { asyncHandler } from "../middlewares/async-handler.js";
 
 const router = Router();
 
-router.get("/api/users/db", async (req, res) => {
+router.get("/api/users/db", asyncHandler(async (req, res) => {
     const checks: Record<string, { status: string; error?: string }> = {};
 
     // Check PostgreSQL
@@ -31,6 +32,6 @@ router.get("/api/users/db", async (req, res) => {
         service: "auth-service",
         checks,
     });
-});
+}));
 
 export { router as dbRouter };

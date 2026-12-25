@@ -7,9 +7,11 @@ import { signInRouter } from "./routes/signin.js";
 import { signOutRouter } from "./routes/signout.js";
 import { signUpRouter } from "./routes/signup.js";
 import { socialAuthRouter } from "./routes/social-auth.js";
+import { refreshTokenRouter } from "./routes/refresh-token.js";
 import { errorHandler } from "./middlewares/error-handler.js";
 import { dbRouter } from "./routes/db-route.js";
 import { resetPasswordByEmailRouter } from "./routes/reset-password.js";
+import { forgotPasswordRouter } from "./routes/forgot-password.js";
 import { deleteAccountRouter } from "./routes/delete-account.js";
 
 /**
@@ -70,7 +72,9 @@ export const createApp = (): Express => {
     app.use(signOutRouter);
     app.use(signUpRouter);
     app.use(socialAuthRouter);
+    app.use(refreshTokenRouter);
     app.use(resetPasswordByEmailRouter);
+    app.use(forgotPasswordRouter);
     app.use(deleteAccountRouter);
 
     // ── 404 — JSON shape matching the rest of the API (not Express HTML) ──

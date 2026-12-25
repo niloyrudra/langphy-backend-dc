@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import crypto from "crypto";
 import { UserModel } from "../models/user.model.js";
+import { RefreshTokenModel } from "../models/refresh-token.model.js";
 import { OtpModel } from "../models/otp.model.js";
 import { BadRequestError } from "../errors/bad-request-errors.js";
 import { sendOtpEmail } from "../services/email.service.js";
@@ -133,9 +134,17 @@ export const verifyOtpController = async (req: Request, res: Response) => {
 
         await client.query("COMMIT");
 
+        // Issue a refresh token so the client can obtain new access tokens
+        // without re-entering credentials when the access token expires.
+        const { token: refreshToken } = await RefreshTokenModel.create(
+            user.id,
+            30 * 24 * 60 * 60 // 30 days
+        );
+
         res.status(201).json({
             message: "Account created successfully!",
             user: { id: user.id, email: user.email, created_at: user.created_at },
+            refreshToken,
         });
     } catch (err) {
         await client.query("ROLLBACK").catch(() => {});

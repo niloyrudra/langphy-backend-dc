@@ -217,3 +217,12 @@ export const deleteAccountLimiter = makeLimiter(
     "delete-account",
     "Too many account deletion attempts. Please try again later."
 );
+
+// 30 refresh token attempts per hour per IP per user. Refresh tokens are
+// long-lived secrets; rate limiting prevents brute-force guessing.
+export const refreshTokenLimiter = makeLimiter(
+    60 * 60_000,
+    30,
+    "refresh-token",
+    "Too many refresh attempts. Please sign in again."
+);

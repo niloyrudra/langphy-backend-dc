@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import crypto from "crypto";
 import { signJwt } from "@langphy/shared";
 import { UserModel } from "../models/user.model.js";
+import { RefreshTokenModel } from "../models/refresh-token.model.js";
 import { OutboxRepo } from "../repos/outbox.repo.js";
 import { pgPool } from "../db/index.js";
 import { BadRequestError } from "../errors/bad-request-errors.js";
@@ -76,8 +77,16 @@ export const socialAuthController = async (req: Request, res: Response) => {
             },
             { expiresIn: "1h" }
         );
+
+        // Issue a refresh token for existing social sign-in
+        const { token: refreshToken } = await RefreshTokenModel.create(
+            byProvider.id,
+            30 * 24 * 60 * 60 // 30 days
+        );
+
         res.status(200).json({
             token,
+            refreshToken,
             message: `Signed in with ${provider}`,
             user: { id: byProvider.id, email: byProvider.email, created_at: byProvider.created_at },
         });
@@ -159,8 +168,15 @@ export const socialAuthController = async (req: Request, res: Response) => {
             { expiresIn: "1h" }
         );
 
+        // Issue a refresh token for new social account
+        const { token: refreshToken } = await RefreshTokenModel.create(
+            newUser.id,
+            30 * 24 * 60 * 60 // 30 days
+        );
+
         res.status(200).json({
             token,
+            refreshToken,
             message: `Account created with ${provider}`,
             user: { id: newUser.id, email: newUser.email, created_at: newUser.created_at },
         });

@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { signJwt } from "@langphy/shared";
 import { UserModel } from "../models/user.model.js";
+import { RefreshTokenModel } from "../models/refresh-token.model.js";
 import { Password } from "../services/password.js";
 import { BadRequestError } from "../errors/bad-request-errors.js";
 import { validationResult } from "express-validator";
@@ -117,6 +118,13 @@ export const signinController = async (req: Request, res: Response) => {
         { expiresIn: JWT_EXPIRES_IN }
     );
 
+    // Issue a refresh token so the client can obtain new access tokens
+    // without re-entering credentials when the access token expires.
+    const { token: refreshToken } = await RefreshTokenModel.create(
+        user.id,
+        30 * 24 * 60 * 60 // 30 days
+    );
+
     res.status(200).send({
         message: "Signin successful!",
         // Minimal public shape — matches verify-otp / social-auth responses.
@@ -128,5 +136,6 @@ export const signinController = async (req: Request, res: Response) => {
             created_at: user.created_at,
         },
         token: userJwt,
+        refreshToken,
     });
 };
